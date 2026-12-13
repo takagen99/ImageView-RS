@@ -2,7 +2,7 @@
 
 use std::time::SystemTime;
 
-use chrono::{DateTime, Datelike, Local, Timelike};
+use chrono::{DateTime, Local, Timelike};
 
 /// '512 B', '164.8 KB', '9.0 MB', as HakuView writes sizes.
 pub fn human_size(bytes: u64) -> String {
@@ -39,6 +39,7 @@ pub fn file_date(modified: SystemTime) -> String {
 
 #[cfg(windows)]
 fn short_date(local: &DateTime<Local>) -> String {
+    use chrono::Datelike;
     use windows_sys::Win32::Foundation::SYSTEMTIME;
     use windows_sys::Win32::Globalization::{DATE_SHORTDATE, GetDateFormatEx};
 
@@ -91,6 +92,7 @@ pub fn line(parts: &[&str]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chrono::Datelike;
 
     #[test]
     fn sizes_and_lines_read_as_hakuview_writes_them() {

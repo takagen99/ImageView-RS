@@ -23,7 +23,9 @@ pub const FORMATS: &[(&str, &str, &[&str], &str)] = &[
     ("ppm", "PPM", &["ppm", "pnm"], "image/x-portable-pixmap"),
 ];
 
-/// The icons, built into the program so it stays one file.
+/// The icons, built into the program so it stays one file (Windows registers one per format;
+/// Linux installs the app icon only).
+#[cfg(windows)]
 const ICONS: &[(&str, &[u8])] = &[
     ("jpeg", include_bytes!("../assets/filetypes/jpeg.ico")),
     ("png", include_bytes!("../assets/filetypes/png.ico")),
@@ -305,10 +307,16 @@ mod tests {
 
     #[test]
     fn every_format_has_its_icon_and_every_readable_extension_is_registered() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/filetypes");
         for (icon, ..) in FORMATS {
             assert!(
+                dir.join(format!("{icon}.ico")).is_file(),
+                "no icon file for {icon}"
+            );
+            #[cfg(windows)]
+            assert!(
                 ICONS.iter().any(|(name, _)| name == icon),
-                "no icon for {icon}"
+                "no built-in icon for {icon}"
             );
         }
         let registered: Vec<&str> = FORMATS.iter().flat_map(|f| f.2.iter().copied()).collect();
