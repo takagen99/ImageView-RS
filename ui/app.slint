@@ -73,6 +73,24 @@ component CloseButton inherits Rectangle {
     touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
 }
 
+// The enter-full-screen button: four corner brackets, drawn as lines. It sits at the toolbar's
+// right edge, where the close button is in full screen.
+component FullscreenButton inherits Rectangle {
+    callback clicked();
+    width: 46px;
+    height: 28px;
+    border-radius: 4px;
+    background: touch.pressed ? #334155 : touch.has-hover ? #2a3342 : transparent;
+    Path {
+        width: 14px;
+        height: 14px;
+        commands: "M 0 5 L 0 0 L 5 0 M 9 0 L 14 0 L 14 5 M 14 9 L 14 14 L 9 14 M 5 14 L 0 14 L 0 9";
+        stroke: #e2e8f0;
+        stroke-width: 1.6px;
+    }
+    touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
 component Separator inherits Rectangle {
     width: 9px;
     Rectangle { width: 1px; height: 20px; background: #2f3746; }
@@ -323,11 +341,12 @@ export component AppWindow inherits Window {
                     Separator { }
                     ToolButton { text: "Fit"; enabled: root.has-picture; clicked => { root.fit-to-window(); } }
                     ToolButton { text: "1:1"; enabled: root.has-picture; clicked => { root.actual-size(); } }
-                    ToolButton { text: root.fullscreen ? "Exit full screen" : "Full screen"; clicked => { root.toggle-fullscreen(); } }
                     Separator { }
                     ToolButton { text: "Info"; enabled: root.has-picture; active: root.showing-info; clicked => { root.toggle-info(); } }
                     wallpaper-button := ToolButton { text: "Wallpaper"; enabled: root.has-picture; clicked => { wallpaper-menu.show(); } }
                     Rectangle { horizontal-stretch: 1; }
+                    // Top right: enter full screen in a window, leave it in full screen.
+                    if !root.fullscreen: FullscreenButton { clicked => { root.toggle-fullscreen(); } }
                     if root.fullscreen: CloseButton { clicked => { root.toggle-fullscreen(); } }
                 }
             }

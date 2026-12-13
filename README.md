@@ -45,7 +45,8 @@ The sample pictures in these screenshots were drawn for them; the app icon is dr
 - Full screen shows only the picture: the toolbar and the footer slide in over it together when
   the pointer reaches the top or bottom edge, and slide away together when it moves back onto
   the picture. A click on the picture also brings them in, and they stay until the next click.
-  In full screen the toolbar ends with a close button that leaves full screen.
+  The toolbar's top-right button enters full screen; in full screen the same place holds a
+  close button that leaves it.
   The picture keeps its size and place while they show.
 - Footer as in IrfanView: `[12 / 26] · name · 2048 × 1536 × 24 BPP · 45% · file size / memory`,
   and the file's date at the right edge.
@@ -82,7 +83,7 @@ Not yet: HEIC and AVIF (they need C libraries), drag and drop onto the window.
 | Right, Page Down, Space / Left, Page Up, Backspace | Next / previous picture |
 | Home / End | First / last picture |
 | 0 / 1 / + / - | Fit / 100% / zoom in / zoom out |
-| F, F11, double-click | Full screen |
+| F, F11, double-click, top-right button | Full screen |
 | R / L / H / V | Rotate right / left, flip horizontal / vertical |
 | C, then Enter or Esc | Crop: apply or cancel |
 | Ctrl+R | Resize |
