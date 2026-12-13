@@ -66,6 +66,10 @@ The sample pictures in these screenshots were drawn for them; the app icon is dr
   and Previous wallpaper. The picture (with any edits) is copied to ImageView's folder first, and
   the wallpaper in use is saved before the first change, so Previous puts it back. Windows sets
   the desktop's own styles; Linux sets GNOME's `org.gnome.desktop.background`.
+- Remembers where the window was: position, size and maximized, saved on closing (in
+  `%APPDATA%\ImageView\window.txt`, or `~/.config/imageview/window.txt`). A place that is no
+  longer on a screen is not used; on Wayland the desktop places windows, so only the size is
+  kept.
 - File types with their own icons on Windows; a desktop entry on Linux.
 
 Drawing uses the GPU (OpenGL, through Slint's FemtoVG renderer), which waits for the screen's
@@ -154,6 +158,7 @@ cargo fmt
 | `src/info.rs` | Image information: headers, EXIF, unique colours |
 | `src/status.rs` | Footer text |
 | `src/wallpaper.rs` | Set as wallpaper (Windows, GNOME) |
+| `src/window_state.rs` | Remembering the window's place |
 | `src/install.rs` | `--install-desktop` (Windows registry, Linux desktop entry) |
 | `ui/app.slint` | The window: toolbar, picture, crop box, panels, footer |
 | `packaging/linux/` | The desktop entry the `.deb` installs |

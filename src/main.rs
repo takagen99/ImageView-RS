@@ -8,6 +8,7 @@ mod info;
 mod install;
 mod status;
 mod wallpaper;
+mod window_state;
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -327,9 +328,15 @@ fn main() {
     app.window()
         .on_close_requested(move || match weak.upgrade() {
             Some(app) if !confirm_leave(&app, &st) => CloseRequestResponse::KeepWindowShown,
-            _ => CloseRequestResponse::HideWindow,
+            Some(app) => {
+                window_state::save(app.window());
+                CloseRequestResponse::HideWindow
+            }
+            None => CloseRequestResponse::HideWindow,
         });
 
+    // Where the window was left last time, before it first shows.
+    window_state::restore(app.window());
     app.run().expect("the event loop runs");
 }
 
@@ -347,6 +354,7 @@ fn handle_key(app: &AppWindow, state: &Shared, text: &str, ctrl: bool, shift: bo
         } else if app.window().is_fullscreen() {
             set_fullscreen(app, false);
         } else if confirm_leave(app, state) {
+            window_state::save(app.window());
             let _ = app.hide();
         }
     } else if is(Key::RightArrow) || is(Key::PageDown) || text == " " {
