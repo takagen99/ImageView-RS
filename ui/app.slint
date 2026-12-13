@@ -1,0 +1,678 @@
+// ImageView's window: toolbar, picture (with the crop box), resize panel, footer.
+//
+// Labels are plain words: a character the system font lacks (an emoji, or a symbol such as ◀)
+// makes the first text layout search other fonts, which costs a noticeable part of a start.
+
+component ToolButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> enabled: true;
+    in property <bool> active: false;
+    callback clicked();
+    height: 28px;
+    min-width: label.preferred-width + 18px;
+    border-radius: 4px;
+    background: !root.enabled ? transparent
+        : root.active ? #0369a1
+        : touch.pressed ? #334155 : touch.has-hover ? #2a3342 : #1e2430;
+    border-width: 1px;
+    border-color: root.active ? #38bdf8 : #2f3746;
+    label := Text {
+        text: root.text;
+        color: root.enabled ? #e2e8f0 : #5b6474;
+        font-size: 12px;
+        vertical-alignment: center;
+        horizontal-alignment: center;
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// A row of a drop-down menu: the action, and its shortcut on the right.
+component MenuItem inherits Rectangle {
+    in property <string> text;
+    in property <string> shortcut;
+    callback clicked();
+    height: 28px;
+    border-radius: 3px;
+    background: touch.has-hover ? #2a3342 : transparent;
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 28px;
+        Text { text: root.text; color: #e2e8f0; vertical-alignment: center; horizontal-stretch: 1; }
+        Text { text: root.shortcut; color: #94a3b8; vertical-alignment: center; }
+    }
+    touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+// One line of the Image information panel: a section heading, or a label and its value.
+export struct InfoRow {
+    heading: bool,
+    label: string,
+    value: string,
+}
+
+// The full-screen close button: an X drawn as two lines (a typed symbol would make the first
+// text layout search other fonts), red on hover like a window's close button.
+component CloseButton inherits Rectangle {
+    callback clicked();
+    width: 46px;
+    height: 28px;
+    border-radius: 4px;
+    background: touch.pressed ? #b91c1c : touch.has-hover ? #dc2626 : transparent;
+    Path {
+        width: 12px;
+        height: 12px;
+        commands: "M 0 0 L 12 12 M 12 0 L 0 12";
+        stroke: #e2e8f0;
+        stroke-width: 1.6px;
+    }
+    touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+component Separator inherits Rectangle {
+    width: 9px;
+    Rectangle { width: 1px; height: 20px; background: #2f3746; }
+}
+
+// A one-line number field.
+component NumberField inherits Rectangle {
+    in-out property <string> text <=> input.text;
+    callback edited(string);
+    callback accepted();
+    width: 90px;
+    height: 28px;
+    border-radius: 4px;
+    background: #0f1217;
+    border-width: 1px;
+    border-color: input.has-focus ? #38bdf8 : #2f3746;
+    input := TextInput {
+        x: 8px;
+        width: parent.width - 16px;
+        vertical-alignment: center;
+        color: #e2e8f0;
+        input-type: number;
+        edited => { root.edited(self.text); }
+        accepted => { root.accepted(); }
+    }
+    public function focus-and-select() {
+        input.focus();
+        input.select-all();
+    }
+}
+
+export component AppWindow inherits Window {
+    in property <string> window-title: "ImageView";
+    title: root.window-title;
+    icon: @image-url("../assets/app.png");
+    preferred-width: 1180px;
+    preferred-height: 780px;
+    background: #12151b;
+    default-font-size: 12px;
+
+    // The picture on screen, and a message instead of it ("Can't open ...").
+    in property <image> picture;
+    in property <bool> has-picture: false;
+    in property <string> message: "Open a picture with Ctrl+O";
+    // Footer: what comes before the zoom, after it, and the date at the right edge.
+    in property <string> status-before-zoom;
+    in property <string> status-after-zoom;
+    in property <string> status-date;
+    in property <bool> has-files: false;
+    in property <bool> can-undo: false;
+    in property <bool> modified: false;
+
+    in-out property <bool> fit: true;
+    in-out property <float> zoom: 1.0;
+
+    // Full screen: the picture takes the whole screen; the toolbar and the footer, a pair, are
+    // hidden above it and slide in together when the pointer reaches the top or bottom edge,
+    // so the picture's size never changes when they show.
+    in-out property <bool> fullscreen: false;
+    in-out property <bool> show-bars: false;
+    // Shown by a click: they stay while the pointer moves, until the next click.
+    in-out property <bool> bars-pinned: false;
+    property <length> toolbar-height: 40px;
+    property <length> footer-height: 24px;
+    // The pointer over the picture, in view coordinates; it keeps its last value while the
+    // pointer is over a bar.
+    property <length> pointer-y: canvas-touch.mouse-y + flick.content-y;
+    changed pointer-y => {
+        if (!root.fullscreen) { return; }
+        if (root.pointer-y <= 3px || root.pointer-y >= view.height - 3px) {
+            root.show-bars = true;
+        } else if (!root.bars-pinned
+                && root.pointer-y > root.toolbar-height + 8px
+                && root.pointer-y < view.height - root.footer-height - 8px) {
+            root.show-bars = false;  // back on the picture, clear of both bars
+        }
+    }
+
+    // Crop box, in picture pixels; empty until dragged.
+    in-out property <bool> cropping: false;
+    in-out property <float> sel-x;
+    in-out property <float> sel-y;
+    in-out property <float> sel-w;
+    in-out property <float> sel-h;
+
+    // Resize panel.
+    in-out property <bool> resizing: false;
+    in-out property <bool> keep-proportions: true;
+
+    // Image information panel.
+    in-out property <bool> showing-info: false;
+    in property <[InfoRow]> info-rows;
+    // A short message in the footer ("Wallpaper set (fill)"), cleared by Rust after a while.
+    in property <string> notice;
+
+    callback open-file();
+    callback navigate(int);            // +1 next, -1 previous
+    callback wheel-navigate(float);    // wheel delta in pixels: Rust decides when it is a step
+    callback key(string, bool, bool);  // text, ctrl, shift
+    callback toggle-fullscreen();
+    callback edit(string);             // rotate-left, rotate-right, flip-h, flip-v
+    callback apply-crop();
+    callback resize-to(string, string);
+    callback undo();
+    callback save();
+    callback save-as();
+    callback wallpaper(string);        // centered, fill, tiled, stretched, fit, previous
+    callback toggle-info();
+    callback copy-info();
+    callback show-in-folder();
+
+    // Picture size in logical pixels at 100%: one picture pixel per screen pixel.
+    property <length> pic-w: root.picture.width * 1phx;
+    property <length> pic-h: root.picture.height * 1phx;
+    // Fit shrinks a large picture to the view and never enlarges a small one.
+    property <float> fit-zoom: (root.pic-w <= 0 || root.pic-h <= 0) ? 1.0
+        : min(1.0, min(view.width / root.pic-w, view.height / root.pic-h));
+    out property <float> shown-zoom: root.fit ? root.fit-zoom : root.zoom;
+    out property <int> zoom-percent: round(root.shown-zoom * 100);
+
+    // Zooms by `factor`, keeping the picture point under (ax, ay) of the view where it is.
+    public function zoom-by(factor: float, ax: length, ay: length) {
+        if (!root.has-picture) { return; }
+        let old = root.shown-zoom;
+        let new = clamp(old * factor, 0.02, 32.0);
+        let px = (ax - flick.content-x - img.x) / old;
+        let py = (ay - flick.content-y - img.y) / old;
+        root.fit = false;
+        root.zoom = new;
+        let vw = max(view.width, root.pic-w * new);
+        let vh = max(view.height, root.pic-h * new);
+        let ix = max(0px, (vw - root.pic-w * new) / 2);
+        let iy = max(0px, (vh - root.pic-h * new) / 2);
+        flick.content-x = clamp(ax - ix - px * new, view.width - vw, 0px);
+        flick.content-y = clamp(ay - iy - py * new, view.height - vh, 0px);
+    }
+    public function fit-to-window() {
+        root.fit = true;
+        flick.content-x = 0px;
+        flick.content-y = 0px;
+    }
+    public function zoom-center(factor: float) {
+        root.zoom-by(factor, view.width / 2, view.height / 2);
+    }
+    public function actual-size() {
+        root.zoom-by(1.0 / root.shown-zoom, view.width / 2, view.height / 2);
+    }
+    public function start-crop() {
+        root.resizing = false;
+        root.cropping = true;
+        root.sel-w = 0;
+        root.sel-h = 0;
+    }
+    public function open-resize() {
+        root.cropping = false;
+        width-field.text = root.picture.width;
+        height-field.text = root.picture.height;
+        root.resizing = true;
+        width-field.focus-and-select();
+    }
+    public function close-panels() {
+        root.cropping = false;
+        root.resizing = false;
+        keys.focus();
+    }
+    public function show-wallpaper-menu() {
+        wallpaper-menu.show();
+    }
+    function set-width(text: string) {
+        if (root.keep-proportions && root.picture.width > 0) {
+            height-field.text = max(1, round(text.to-float() * root.picture.height / root.picture.width));
+        }
+    }
+    function set-height(text: string) {
+        if (root.keep-proportions && root.picture.height > 0) {
+            width-field.text = max(1, round(text.to-float() * root.picture.width / root.picture.height));
+        }
+    }
+    function scale-to(percent: float) {
+        width-field.text = max(1, round(root.picture.width * percent / 100));
+        height-field.text = max(1, round(root.picture.height * percent / 100));
+    }
+
+    // How a drag in the crop box started: a new box, a move, or which edges it pulls.
+    property <bool> drag-new;
+    property <bool> drag-move;
+    property <bool> drag-l;
+    property <bool> drag-r;
+    property <bool> drag-t;
+    property <bool> drag-b;
+    property <float> grab-x;
+    property <float> grab-y;
+    property <float> start-x;
+    property <float> start-y;
+    property <float> start-w;
+    property <float> start-h;
+
+    keys := FocusScope {
+        key-pressed(event) => {
+            root.key(event.text, event.modifiers.control, event.modifiers.shift);
+            accept
+        }
+
+        // Placed by hand, not laid out: in full screen the bars move over the picture.
+        Rectangle {
+            width: parent.width;
+            height: parent.height;
+
+            // ---- Toolbar ----
+            Rectangle {
+                z: 1;
+                x: 0;
+                width: parent.width;
+                height: root.toolbar-height;
+                y: !root.fullscreen || root.show-bars ? 0 : -self.height - 2px;
+                animate y { duration: 180ms; easing: ease-out; }
+                background: #181d26;
+                HorizontalLayout {
+                    padding: 6px;
+                    spacing: 5px;
+                    ToolButton { text: "Open"; clicked => { root.open-file(); } }
+                    ToolButton { text: "Prev"; enabled: root.has-files; clicked => { root.navigate(-1); } }
+                    ToolButton { text: "Next"; enabled: root.has-files; clicked => { root.navigate(1); } }
+                    Separator { }
+                    ToolButton { text: "Rotate L"; enabled: root.has-picture; clicked => { root.edit("rotate-left"); } }
+                    ToolButton { text: "Rotate R"; enabled: root.has-picture; clicked => { root.edit("rotate-right"); } }
+                    ToolButton { text: "Flip H"; enabled: root.has-picture; clicked => { root.edit("flip-h"); } }
+                    ToolButton { text: "Flip V"; enabled: root.has-picture; clicked => { root.edit("flip-v"); } }
+                    ToolButton {
+                        text: root.cropping && root.sel-w >= 1 ? "Apply crop" : "Crop";
+                        enabled: root.has-picture;
+                        active: root.cropping;
+                        clicked => {
+                            if (root.cropping && root.sel-w >= 1) { root.apply-crop(); }
+                            else if (root.cropping) { root.close-panels(); }
+                            else { root.start-crop(); }
+                        }
+                    }
+                    ToolButton { text: "Resize"; enabled: root.has-picture; active: root.resizing; clicked => { root.open-resize(); } }
+                    ToolButton { text: "Undo"; enabled: root.can-undo; clicked => { root.undo(); } }
+                    Separator { }
+                    ToolButton { text: "Save"; enabled: root.modified; clicked => { root.save(); } }
+                    ToolButton { text: "Save as"; enabled: root.has-picture; clicked => { root.save-as(); } }
+                    Separator { }
+                    ToolButton { text: "Fit"; enabled: root.has-picture; clicked => { root.fit-to-window(); } }
+                    ToolButton { text: "1:1"; enabled: root.has-picture; clicked => { root.actual-size(); } }
+                    ToolButton { text: root.fullscreen ? "Exit full screen" : "Full screen"; clicked => { root.toggle-fullscreen(); } }
+                    Separator { }
+                    ToolButton { text: "Info"; enabled: root.has-picture; active: root.showing-info; clicked => { root.toggle-info(); } }
+                    wallpaper-button := ToolButton { text: "Wallpaper"; enabled: root.has-picture; clicked => { wallpaper-menu.show(); } }
+                    Rectangle { horizontal-stretch: 1; }
+                    if root.fullscreen: CloseButton { clicked => { root.toggle-fullscreen(); } }
+                }
+            }
+
+            // ---- Picture ----
+            view := Rectangle {
+                x: 0;
+                y: root.fullscreen ? 0 : root.toolbar-height;
+                width: parent.width;
+                height: parent.height - (root.fullscreen ? 0 : root.toolbar-height + root.footer-height);
+                background: root.fullscreen ? #000000 : #12151b;
+                clip: true;
+
+                flick := Flickable {
+                    interactive: !root.cropping;
+                    content-width: max(view.width, root.pic-w * root.shown-zoom);
+                    content-height: max(view.height, root.pic-h * root.shown-zoom);
+                    img := Image {
+                        source: root.picture;
+                        width: root.pic-w * root.shown-zoom;
+                        height: root.pic-h * root.shown-zoom;
+                        x: max(0px, (flick.content-width - self.width) / 2);
+                        y: max(0px, (flick.content-height - self.height) / 2);
+                        image-rendering: root.shown-zoom >= 2.0 ? pixelated : smooth;
+                    }
+                    canvas-touch := TouchArea {
+                        width: flick.content-width;
+                        height: flick.content-height;
+                        double-clicked => { if (!root.cropping) { root.toggle-fullscreen(); } }
+                        clicked => {
+                            if (root.fullscreen && !root.cropping) {
+                                root.show-bars = !root.show-bars;
+                                root.bars-pinned = root.show-bars;
+                            }
+                        }
+                        scroll-event(event) => {
+                            if (event.modifiers.control) {
+                                root.zoom-by(event.delta-y > 0 ? 1.18 : 1.0 / 1.18,
+                                    self.mouse-x + flick.content-x, self.mouse-y + flick.content-y);
+                            } else if (!root.cropping) {
+                                root.wheel-navigate(event.delta-y / 1px);
+                            }
+                            accept
+                        }
+                    }
+
+                    // ---- Crop box ----
+                    if root.cropping: crop-box := Rectangle {
+                        x: img.x;
+                        y: img.y;
+                        width: img.width;
+                        height: img.height;
+                        property <length> unit: root.shown-zoom * 1phx;  // one picture pixel on screen
+                        property <bool> has-box: root.sel-w >= 1 && root.sel-h >= 1;
+                        // Dim what the crop removes.
+                        Rectangle { x: 0; y: 0; width: parent.width; height: crop-box.has-box ? root.sel-y * crop-box.unit : parent.height; background: #000000a0; }
+                        if crop-box.has-box: Rectangle { x: 0; y: (root.sel-y + root.sel-h) * crop-box.unit; width: parent.width; height: parent.height - self.y; background: #000000a0; }
+                        if crop-box.has-box: Rectangle { x: 0; y: root.sel-y * crop-box.unit; width: root.sel-x * crop-box.unit; height: root.sel-h * crop-box.unit; background: #000000a0; }
+                        if crop-box.has-box: Rectangle { x: (root.sel-x + root.sel-w) * crop-box.unit; y: root.sel-y * crop-box.unit; width: parent.width - self.x; height: root.sel-h * crop-box.unit; background: #000000a0; }
+                        if crop-box.has-box: Rectangle {
+                            x: root.sel-x * crop-box.unit;
+                            y: root.sel-y * crop-box.unit;
+                            width: root.sel-w * crop-box.unit;
+                            height: root.sel-h * crop-box.unit;
+                            border-width: 2px;
+                            border-color: #38bdf8;
+                            Rectangle {
+                                x: 4px; y: 4px;
+                                width: size-label.preferred-width + 10px;
+                                height: 20px;
+                                border-radius: 3px;
+                                background: #0f1217d0;
+                                size-label := Text {
+                                    text: round(root.sel-w) + " × " + round(root.sel-h);
+                                    color: #e2e8f0;
+                                }
+                            }
+                        }
+                        if !crop-box.has-box: Text {
+                            y: 12px;
+                            width: parent.width;
+                            horizontal-alignment: center;
+                            text: "Drag to choose the area to keep. Enter applies, Esc cancels.";
+                            color: #e2e8f0;
+                        }
+
+                        crop-touch := TouchArea {
+                            mouse-cursor: crosshair;
+                            // The point under the pointer, in picture pixels, inside the picture.
+                            property <float> px: clamp(self.mouse-x / crop-box.unit, 0, root.picture.width);
+                            property <float> py: clamp(self.mouse-y / crop-box.unit, 0, root.picture.height);
+                            pointer-event(ev) => {
+                                if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left) {
+                                    // Edges within ~10 screen pixels can be grabbed.
+                                    let tol = 10px / crop-box.unit;
+                                    root.grab-x = self.px;
+                                    root.grab-y = self.py;
+                                    root.start-x = root.sel-x;
+                                    root.start-y = root.sel-y;
+                                    root.start-w = root.sel-w;
+                                    root.start-h = root.sel-h;
+                                    let in-y = crop-box.has-box && self.py > root.sel-y - tol && self.py < root.sel-y + root.sel-h + tol;
+                                    let in-x = crop-box.has-box && self.px > root.sel-x - tol && self.px < root.sel-x + root.sel-w + tol;
+                                    root.drag-l = in-y && abs(self.px - root.sel-x) < tol;
+                                    root.drag-r = in-y && abs(self.px - root.sel-x - root.sel-w) < tol;
+                                    root.drag-t = in-x && abs(self.py - root.sel-y) < tol;
+                                    root.drag-b = in-x && abs(self.py - root.sel-y - root.sel-h) < tol;
+                                    let on-edge = root.drag-l || root.drag-r || root.drag-t || root.drag-b;
+                                    root.drag-move = !on-edge && crop-box.has-box
+                                        && self.px > root.sel-x && self.px < root.sel-x + root.sel-w
+                                        && self.py > root.sel-y && self.py < root.sel-y + root.sel-h;
+                                    root.drag-new = !on-edge && !root.drag-move;
+                                }
+                            }
+                            moved => {
+                                if (!self.pressed) { return; }
+                                let pw = root.picture.width;
+                                let ph = root.picture.height;
+                                if (root.drag-new) {
+                                    root.sel-x = min(root.grab-x, self.px);
+                                    root.sel-y = min(root.grab-y, self.py);
+                                    root.sel-w = abs(self.px - root.grab-x);
+                                    root.sel-h = abs(self.py - root.grab-y);
+                                } else if (root.drag-move) {
+                                    root.sel-x = clamp(root.start-x + self.px - root.grab-x, 0, pw - root.start-w);
+                                    root.sel-y = clamp(root.start-y + self.py - root.grab-y, 0, ph - root.start-h);
+                                } else {
+                                    if (root.drag-l) {
+                                        let left = clamp(self.px, 0, root.start-x + root.start-w - 1);
+                                        root.sel-x = left;
+                                        root.sel-w = root.start-x + root.start-w - left;
+                                    }
+                                    if (root.drag-r) {
+                                        root.sel-w = clamp(self.px - root.start-x, 1, pw - root.start-x);
+                                    }
+                                    if (root.drag-t) {
+                                        let top = clamp(self.py, 0, root.start-y + root.start-h - 1);
+                                        root.sel-y = top;
+                                        root.sel-h = root.start-y + root.start-h - top;
+                                    }
+                                    if (root.drag-b) {
+                                        root.sel-h = clamp(self.py - root.start-y, 1, ph - root.start-y);
+                                    }
+                                }
+                            }
+                            double-clicked => { if (crop-box.has-box) { root.apply-crop(); } }
+                        }
+                    }
+                }
+
+                if !root.has-picture: Text {
+                    text: root.message;
+                    color: #94a3b8;
+                    font-size: 14px;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    wrap: word-wrap;
+                    width: parent.width - 40px;
+                    x: 20px;
+                }
+
+                // ---- Image information ----
+                if root.showing-info: Rectangle {
+                    // As tall as its rows, scrolling only when the view is shorter; in full screen
+                    // it stays between the toolbar and the footer, which may slide in over it.
+                    property <length> top: root.fullscreen ? root.toolbar-height + 12px : 12px;
+                    property <length> room: parent.height - self.top - (root.fullscreen ? root.footer-height + 12px : 12px);
+                    width: min(660px, parent.width - 24px);
+                    height: min(self.room, info-header.preferred-height + info-list.preferred-height + 2px);
+                    x: (parent.width - self.width) / 2;
+                    y: self.top;
+                    border-radius: 8px;
+                    background: #181d26;
+                    border-width: 1px;
+                    border-color: #2f3746;
+                    clip: true;
+                    TouchArea { }  // clicks and the wheel on the panel stay on the panel
+                    VerticalLayout {
+                        info-header := HorizontalLayout {
+                            padding: 12px;
+                            spacing: 6px;
+                            Text {
+                                text: "Image information";
+                                color: #f8fafc;
+                                font-size: 14px;
+                                font-weight: 700;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                            }
+                            ToolButton { text: "Copy"; clicked => { root.copy-info(); } }
+                            ToolButton { text: "Show in folder"; clicked => { root.show-in-folder(); } }
+                            ToolButton { text: "Close"; clicked => { root.toggle-info(); } }
+                        }
+                        Flickable {
+                            vertical-stretch: 1;
+                            content-height: info-list.preferred-height;
+                            info-list := VerticalLayout {
+                                padding-left: 12px;
+                                padding-right: 12px;
+                                padding-bottom: 12px;
+                                for row[i] in root.info-rows: Rectangle {
+                                    height: row.heading ? 32px : 24px;
+                                    background: row.heading ? transparent : Math.mod(i, 2) == 0 ? #1b202a : #161a22;
+                                    if row.heading: Text {
+                                        x: 4px;
+                                        y: 10px;
+                                        text: row.label;
+                                        color: #38bdf8;
+                                        font-weight: 700;
+                                    }
+                                    if !row.heading: HorizontalLayout {
+                                        padding-left: 10px;
+                                        padding-right: 10px;
+                                        spacing: 12px;
+                                        Text { width: 160px; text: row.label; color: #94a3b8; vertical-alignment: center; }
+                                        Text { horizontal-stretch: 1; text: row.value; color: #f1f5f9; vertical-alignment: center; overflow: elide; }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // ---- Resize panel ----
+                // Always there, shown when resizing: its fields are reached by id from the root.
+                Rectangle {
+                    visible: root.resizing;
+                    x: (parent.width - self.width) / 2;
+                    y: root.fullscreen ? root.toolbar-height + 16px : 16px;
+                    width: panel.preferred-width;
+                    height: panel.preferred-height;
+                    border-radius: 6px;
+                    background: #181d26;
+                    border-width: 1px;
+                    border-color: #2f3746;
+                    TouchArea { enabled: root.resizing; }  // clicks on the panel stay on the panel
+                    panel := VerticalLayout {
+                        padding: 12px;
+                        spacing: 10px;
+                        Text { text: "Resize " + root.picture.width + " × " + root.picture.height; color: #e2e8f0; font-weight: 700; }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            alignment: start;
+                            Text { text: "Width"; color: #94a3b8; vertical-alignment: center; }
+                            width-field := NumberField {
+                                edited(text) => { root.set-width(text); }
+                                accepted => { root.resize-to(width-field.text, height-field.text); }
+                            }
+                            Text { text: "Height"; color: #94a3b8; vertical-alignment: center; }
+                            height-field := NumberField {
+                                edited(text) => { root.set-height(text); }
+                                accepted => { root.resize-to(width-field.text, height-field.text); }
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            alignment: start;
+                            ToolButton {
+                                text: root.keep-proportions ? "Keep proportions: on" : "Keep proportions: off";
+                                active: root.keep-proportions;
+                                clicked => {
+                                    root.keep-proportions = !root.keep-proportions;
+                                    if (root.keep-proportions) { root.set-width(width-field.text); }
+                                }
+                            }
+                            ToolButton { text: "25%"; clicked => { root.scale-to(25); } }
+                            ToolButton { text: "50%"; clicked => { root.scale-to(50); } }
+                            ToolButton { text: "75%"; clicked => { root.scale-to(75); } }
+                        }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            alignment: end;
+                            ToolButton { text: "Cancel"; clicked => { root.close-panels(); } }
+                            ToolButton { text: "Resize"; active: true; clicked => { root.resize-to(width-field.text, height-field.text); } }
+                        }
+                    }
+                }
+            }
+
+            // ---- Footer ----
+            Rectangle {
+                z: 1;
+                x: 0;
+                width: parent.width;
+                height: root.footer-height;
+                y: !root.fullscreen || root.show-bars ? parent.height - self.height : parent.height + 2px;
+                animate y { duration: 180ms; easing: ease-out; }
+                background: #181d26;
+                Rectangle { y: 0; height: 1px; background: #262c38; }
+                // Placed, not laid out: the footer's text must not size the window, whose size
+                // sets the fit zoom that this text shows.
+                HorizontalLayout {
+                    x: 0;
+                    y: 0;
+                    width: parent.width;
+                    height: parent.height;
+                    padding-left: 10px;
+                    padding-right: 10px;
+                    spacing: 12px;
+                    Text {
+                        horizontal-stretch: 1;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        color: #cbd5e1;
+                        text: !root.has-picture ? root.status-before-zoom
+                            : root.status-before-zoom + " · " + root.zoom-percent + "% · " + root.status-after-zoom;
+                    }
+                    if root.notice != "": Text {
+                        vertical-alignment: center;
+                        color: #4ade80;
+                        font-weight: 700;
+                        text: root.notice;
+                    }
+                    if root.modified: Text {
+                        vertical-alignment: center;
+                        color: #38bdf8;
+                        font-weight: 700;
+                        text: "Modified (Ctrl+S to save)";
+                    }
+                    Text {
+                        vertical-alignment: center;
+                        color: #cbd5e1;
+                        text: root.status-date;
+                    }
+                }
+            }
+        }
+    }
+
+    wallpaper-menu := PopupWindow {
+        x: wallpaper-button.absolute-position.x;
+        y: wallpaper-button.absolute-position.y + wallpaper-button.height + 2px;
+        Rectangle {
+            background: #181d26;
+            border-radius: 6px;
+            border-width: 1px;
+            border-color: #2f3746;
+            VerticalLayout {
+                padding: 4px;
+                MenuItem { text: "Centered"; shortcut: "Ctrl+Shift+C"; clicked => { root.wallpaper("centered"); } }
+                MenuItem { text: "Fill"; shortcut: "Ctrl+Shift+F"; clicked => { root.wallpaper("fill"); } }
+                MenuItem { text: "Tiled"; shortcut: "Ctrl+Shift+T"; clicked => { root.wallpaper("tiled"); } }
+                MenuItem { text: "Stretched"; shortcut: ""; clicked => { root.wallpaper("stretched"); } }
+                MenuItem { text: "Stretched (proportional)"; shortcut: "Ctrl+Shift+X"; clicked => { root.wallpaper("fit"); } }
+                Rectangle { height: 9px; Rectangle { height: 1px; background: #2f3746; } }
+                MenuItem { text: "Previous wallpaper"; shortcut: "Ctrl+Shift+P"; clicked => { root.wallpaper("previous"); } }
+            }
+        }
+    }
+
+    init => { keys.focus(); }
+}

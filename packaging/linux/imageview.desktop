@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=ImageView
+GenericName=Image Viewer
+Comment=Fast, lightweight image viewer and editor
+Exec=imageview %f
+Icon=imageview
+Terminal=false
+Categories=Graphics;Viewer;2DGraphics;RasterGraphics;
+Keywords=image;picture;photo;viewer;crop;resize;wallpaper;
+MimeType=image/jpeg;image/png;image/gif;image/webp;image/bmp;image/tiff;image/vnd.microsoft.icon;image/svg+xml;image/qoi;image/x-portable-bitmap;image/x-portable-graymap;image/x-portable-pixmap;
+StartupWMClass=imageview
