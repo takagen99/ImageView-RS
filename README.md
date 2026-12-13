@@ -66,6 +66,8 @@ The sample pictures in these screenshots were drawn for them; the app icon is dr
   and Previous wallpaper. The picture (with any edits) is copied to ImageView's folder first, and
   the wallpaper in use is saved before the first change, so Previous puts it back. Windows sets
   the desktop's own styles; Linux sets GNOME's `org.gnome.desktop.background`.
+- Del moves the picture to the Recycle Bin (Linux: the desktop's trash) and shows the next one;
+  Ctrl+Z brings it back to its place, as many times as pictures were deleted.
 - Remembers where the window was: position, size and maximized, saved on closing (in
   `%APPDATA%\ImageView\window.txt`, or `~/.config/imageview/window.txt`). A place that is no
   longer on a screen is not used; on Wayland the desktop places windows, so only the size is
@@ -91,7 +93,8 @@ Not yet: HEIC and AVIF (they need C libraries), drag and drop onto the window.
 | R / L / H / V | Rotate right / left, flip horizontal / vertical |
 | C, then Enter or Esc | Crop: apply or cancel |
 | Ctrl+R | Resize |
-| Ctrl+Z | Undo |
+| Del | Delete the picture to the Recycle Bin (Linux: the trash) and show the next one |
+| Ctrl+Z | Undo the last edit; with no edit pending, bring back the last deleted picture |
 | Ctrl+S / Ctrl+Shift+S | Save / Save as |
 | Ctrl+O | Open |
 | I | Image information |
@@ -158,6 +161,7 @@ cargo fmt
 | `src/info.rs` | Image information: headers, EXIF, unique colours |
 | `src/status.rs` | Footer text |
 | `src/wallpaper.rs` | Set as wallpaper (Windows, GNOME) |
+| `src/recycle.rs` | Delete to and restore from the Recycle Bin / trash |
 | `src/window_state.rs` | Remembering the window's place |
 | `src/install.rs` | `--install-desktop` (Windows registry, Linux desktop entry) |
 | `ui/app.slint` | The window: toolbar, picture, crop box, panels, footer |

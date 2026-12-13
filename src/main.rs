@@ -6,6 +6,7 @@ mod edit;
 mod folder;
 mod info;
 mod install;
+mod recycle;
 mod status;
 mod wallpaper;
 mod window_state;
@@ -81,6 +82,8 @@ struct State {
     /// The picture on screen, as decoded (before any edit).
     shown: Option<Arc<Picture>>,
     editing: Option<Editing>,
+    /// Pictures deleted to the Recycle Bin this session, last one last: Ctrl+Z brings them back.
+    deleted: Vec<PathBuf>,
 }
 
 impl State {
@@ -379,6 +382,8 @@ fn handle_key(app: &AppWindow, state: &Shared, text: &str, ctrl: bool, shift: bo
         save_as(app, state);
     } else if ctrl && text.eq_ignore_ascii_case("s") {
         save(app, state);
+    } else if is(Key::Delete) && !ctrl {
+        delete_current(app, state);
     } else if ctrl && text.eq_ignore_ascii_case("z") {
         undo(app, state);
     } else if ctrl && text.eq_ignore_ascii_case("o") {
@@ -492,7 +497,12 @@ fn change(app: &AppWindow, state: &Shared, pixels: RgbaImage) {
     show_edited(app, state);
 }
 
+/// Ctrl+Z and the Undo button: an unsaved edit first, else the last deletion.
 fn undo(app: &AppWindow, state: &Shared) {
+    if state.borrow().editing.is_none() {
+        restore_deleted(app, state);
+        return;
+    }
     let back_to_file = {
         let mut s = state.borrow_mut();
         let Some(editing) = s.editing.as_mut() else {
@@ -665,7 +675,7 @@ fn show_current(app: &AppWindow, state: &Shared) {
     };
     app.set_has_files(several);
     app.set_modified(false);
-    app.set_can_undo(false);
+    app.set_can_undo(!state.borrow().deleted.is_empty()); // a deletion can be undone
     app.invoke_close_panels();
     let Some(path) = path else {
         state.borrow_mut().shown = None;
@@ -891,5 +901,53 @@ fn choose_renderer() {
             .backend_name("winit".into())
             .renderer_name("software".into())
             .select();
+    }
+}
+
+/// Del: moves the picture on screen to the Recycle Bin and shows the next one.
+fn delete_current(app: &AppWindow, state: &Shared) {
+    let Some(path) = state.borrow().folder.current().map(Path::to_path_buf) else {
+        return;
+    };
+    if let Err(e) = recycle::delete(&path) {
+        warn(&format!("Could not delete {}:\n{e}", path.display()));
+        return;
+    }
+    {
+        let mut s = state.borrow_mut();
+        s.editing = None; // unsaved edits of a deleted picture go with it
+        s.forget(&path);
+        let i = s.folder.index;
+        s.folder.files.remove(i);
+        // The next picture takes its place; after the last one, the one before.
+        s.folder.index = i.min(s.folder.files.len().saturating_sub(1));
+        s.deleted.push(path.clone());
+    }
+    show_current(app, state);
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    notify(app, &format!("Deleted {name} (Ctrl+Z brings it back)"));
+}
+
+/// Brings the last deleted picture back from the Recycle Bin and shows it.
+fn restore_deleted(app: &AppWindow, state: &Shared) {
+    let Some(path) = state.borrow_mut().deleted.pop() else {
+        return;
+    };
+    match recycle::restore(&path) {
+        Ok(()) => {
+            open_path(app, state, &path); // rescans the folder, so it is in its place again
+            let name = path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            notify(app, &format!("Restored {name}"));
+        }
+        Err(e) => {
+            show_current(app, state);
+            warn(&format!("Could not bring back {}:\n{e}", path.display()));
+        }
     }
 }

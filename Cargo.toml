@@ -24,6 +24,7 @@ rfd = "0.18"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 kamadak-exif = "0.6"
 arboard = { version = "3.7", default-features = false, features = ["wayland-data-control"] }
+trash = "5.4"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Globalization", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi"] }
