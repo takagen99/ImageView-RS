@@ -40,8 +40,13 @@ The sample pictures in these screenshots were drawn for them; the app icon is dr
 - Opens JPEG, PNG, GIF, WebP, BMP, TIFF, ICO, QOI, PBM/PGM/PPM and SVG.
 - Browses the folder in natural order (`img2` before `img10`); the next and previous pictures
   are decoded in the background.
-- Mouse wheel: down = next picture, up = previous. Ctrl + wheel zooms at the pointer.
-- Fit (shrinks large pictures, never enlarges small ones), 1:1, drag to pan.
+- Mouse wheel: down = next picture, up = previous, while the picture fits the window; zoomed
+  past it, the wheel scrolls the picture (Shift + wheel sideways). Ctrl + wheel zooms at the
+  pointer.
+- Fit (shrinks large pictures, never enlarges small ones), 1:1, right- or middle-drag to pan.
+- Zoom box, as in IrfanView: drag a box on the picture; over it the pointer becomes a
+  magnifying glass, and a click zooms so the box fills the window. A click outside it or Esc
+  clears it, and Crop (C) starts from it.
 - Full screen shows only the picture: the toolbar and the footer slide in over it together when
   the pointer reaches the top or bottom edge, and slide away together when it moves back onto
   the picture. A click on the picture also brings them in, and they stay until the next click.
@@ -100,7 +105,7 @@ Not yet: HEIC and AVIF (they need C libraries), drag and drop onto the window.
 | I | Image information |
 | Ctrl+Shift+C / F / T / X | Wallpaper: centered / fill / tiled / stretched (proportional); stretched has no key, since Ctrl+Shift+S is Save as |
 | Ctrl+Shift+P | Previous wallpaper |
-| Esc | Leave full screen, close a panel, or quit |
+| Esc | Close a panel, clear the zoom box, leave full screen, or quit |
 
 ## Install
 

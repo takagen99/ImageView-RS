@@ -181,6 +181,31 @@ export component AppWindow inherits Window {
     in-out property <float> sel-w;
     in-out property <float> sel-h;
 
+    // Zoom box, in picture pixels: a left-drag on the picture draws it, and a click inside zooms
+    // so it fills the view (a click outside clears it), as in IrfanView. Crop starts from it.
+    property <float> box-x;
+    property <float> box-y;
+    property <float> box-w;
+    property <float> box-h;
+    out property <bool> has-zoom-box: root.box-w >= 1 && root.box-h >= 1;
+    changed picture => { root.clear-zoom-box(); }  // another picture, or an edit
+    // The drag on the picture: 0 none, 1 drawing the zoom box, 2 panning (right or middle button).
+    property <int> drag-kind: 0;
+    // Whether the pointer moved enough since the press to be a drag, not a click.
+    property <bool> drag-moved;
+    property <length> press-x;
+    property <length> press-y;
+    property <length> pan-start-x;
+    property <length> pan-start-y;
+    // Set by a click that zoomed or cleared the box, for a moment, so that the second click of a
+    // double click does not also act (toggle full screen).
+    property <bool> click-swallow;
+    Timer {
+        interval: 400ms;
+        running: root.click-swallow;
+        triggered => { root.click-swallow = false; }
+    }
+
     // Resize panel.
     in-out property <bool> resizing: false;
     in-out property <bool> keep-proportions: true;
@@ -243,11 +268,33 @@ export component AppWindow inherits Window {
     public function actual-size() {
         root.zoom-by(1.0 / root.shown-zoom, view.width / 2, view.height / 2);
     }
+    // Zooms so the zoom box fills the view, centred, then clears the box.
+    public function zoom-to-box() {
+        if (!root.has-zoom-box) { return; }
+        let new = clamp(min(view.width / (root.box-w * 1phx), view.height / (root.box-h * 1phx)), 0.02, 32.0);
+        root.fit = false;
+        root.zoom = new;
+        let vw = max(view.width, root.pic-w * new);
+        let vh = max(view.height, root.pic-h * new);
+        let ix = max(0px, (vw - root.pic-w * new) / 2);
+        let iy = max(0px, (vh - root.pic-h * new) / 2);
+        flick.content-x = clamp(view.width / 2 - ix - (root.box-x + root.box-w / 2) * 1phx * new, view.width - vw, 0px);
+        flick.content-y = clamp(view.height / 2 - iy - (root.box-y + root.box-h / 2) * 1phx * new, view.height - vh, 0px);
+        root.clear-zoom-box();
+    }
+    public function clear-zoom-box() {
+        root.box-w = 0;
+        root.box-h = 0;
+    }
+    // Starts with the zoom box as the crop box, when there is one.
     public function start-crop() {
         root.resizing = false;
         root.cropping = true;
-        root.sel-w = 0;
-        root.sel-h = 0;
+        root.sel-x = root.box-x;
+        root.sel-y = root.box-y;
+        root.sel-w = root.has-zoom-box ? root.box-w : 0;
+        root.sel-h = root.has-zoom-box ? root.box-h : 0;
+        root.clear-zoom-box();
     }
     public function open-resize() {
         root.cropping = false;
@@ -361,7 +408,8 @@ export component AppWindow inherits Window {
                 clip: true;
 
                 flick := Flickable {
-                    interactive: !root.cropping;
+                    // A left-drag draws the zoom box; the picture is panned by hand below.
+                    interactive: false;
                     content-width: max(view.width, root.pic-w * root.shown-zoom);
                     content-height: max(view.height, root.pic-h * root.shown-zoom);
                     img := Image {
@@ -375,9 +423,67 @@ export component AppWindow inherits Window {
                     canvas-touch := TouchArea {
                         width: flick.content-width;
                         height: flick.content-height;
-                        double-clicked => { if (!root.cropping) { root.toggle-fullscreen(); } }
+                        property <length> unit: root.shown-zoom * 1phx;  // one picture pixel on screen
+                        // The point under the pointer, in picture pixels; clamped, inside the picture.
+                        property <float> raw-px: (self.mouse-x - img.x) / self.unit;
+                        property <float> raw-py: (self.mouse-y - img.y) / self.unit;
+                        property <float> px: clamp(self.raw-px, 0, root.picture.width);
+                        property <float> py: clamp(self.raw-py, 0, root.picture.height);
+                        out property <bool> in-box: root.has-zoom-box
+                            && self.raw-px >= root.box-x && self.raw-px <= root.box-x + root.box-w
+                            && self.raw-py >= root.box-y && self.raw-py <= root.box-y + root.box-h;
+                        // Over the box, the pointer is a magnifying glass (drawn below the Flickable).
+                        out property <bool> magnifier: self.has-hover && self.in-box && root.drag-kind == 0 && !root.cropping;
+                        mouse-cursor: self.magnifier ? none : root.drag-kind == 2 && root.drag-moved ? grabbing : default;
+                        pointer-event(ev) => {
+                            if (ev.kind == PointerEventKind.down) {
+                                root.drag-moved = false;
+                                // In view coordinates, which panning does not move.
+                                root.press-x = self.mouse-x + flick.content-x;
+                                root.press-y = self.mouse-y + flick.content-y;
+                                root.drag-kind = 0;
+                                if (root.cropping) {
+                                    // the crop box takes its drags
+                                } else if (ev.button == PointerEventButton.left && root.has-picture) {
+                                    root.drag-kind = 1;
+                                    root.grab-x = self.px;
+                                    root.grab-y = self.py;
+                                } else if (ev.button == PointerEventButton.right || ev.button == PointerEventButton.middle) {
+                                    root.drag-kind = 2;
+                                    root.pan-start-x = flick.content-x;
+                                    root.pan-start-y = flick.content-y;
+                                }
+                            } else if (ev.kind == PointerEventKind.up || ev.kind == PointerEventKind.cancel) {
+                                root.drag-kind = 0;
+                            }
+                        }
+                        moved => {
+                            if (root.drag-kind == 0) { return; }
+                            let vx = self.mouse-x + flick.content-x;
+                            let vy = self.mouse-y + flick.content-y;
+                            if (!root.drag-moved && abs(vx - root.press-x) < 4px && abs(vy - root.press-y) < 4px) {
+                                return;  // still a click
+                            }
+                            root.drag-moved = true;
+                            if (root.drag-kind == 1) {
+                                root.box-x = min(root.grab-x, self.px);
+                                root.box-y = min(root.grab-y, self.py);
+                                root.box-w = abs(self.px - root.grab-x);
+                                root.box-h = abs(self.py - root.grab-y);
+                            } else {
+                                flick.content-x = clamp(root.pan-start-x + vx - root.press-x, view.width - flick.content-width, 0px);
+                                flick.content-y = clamp(root.pan-start-y + vy - root.press-y, view.height - flick.content-height, 0px);
+                            }
+                        }
+                        double-clicked => {
+                            if (!root.cropping && !root.drag-moved && !root.click-swallow) { root.toggle-fullscreen(); }
+                        }
                         clicked => {
-                            if (root.fullscreen && !root.cropping) {
+                            if (root.cropping || root.drag-moved || root.click-swallow) { return; }
+                            if (root.has-zoom-box) {
+                                if (self.in-box) { root.zoom-to-box(); } else { root.clear-zoom-box(); }
+                                root.click-swallow = true;
+                            } else if (root.fullscreen) {
                                 root.show-bars = !root.show-bars;
                                 root.bars-pinned = root.show-bars;
                             }
@@ -386,10 +492,50 @@ export component AppWindow inherits Window {
                             if (event.modifiers.control) {
                                 root.zoom-by(event.delta-y > 0 ? 1.18 : 1.0 / 1.18,
                                     self.mouse-x + flick.content-x, self.mouse-y + flick.content-y);
+                            } else if (flick.content-height > view.height + 0.5px || flick.content-width > view.width + 0.5px) {
+                                // Zoomed past the view: the wheel scrolls the picture, up and down
+                                // while it is taller than the view, else (and with Shift) sideways.
+                                let sideways = event.modifiers.shift || flick.content-height <= view.height + 0.5px;
+                                let dx = sideways ? event.delta-x + event.delta-y : event.delta-x;
+                                let dy = sideways ? 0px : event.delta-y;
+                                flick.content-x = clamp(flick.content-x + dx, view.width - flick.content-width, 0px);
+                                flick.content-y = clamp(flick.content-y + dy, view.height - flick.content-height, 0px);
                             } else if (!root.cropping) {
                                 root.wheel-navigate(event.delta-y / 1px);
                             }
                             accept
+                        }
+                    }
+
+                    // ---- Zoom box ----
+                    // A thin line in two tones, seen on light and dark pictures alike.
+                    if root.has-zoom-box && !root.cropping: Rectangle {
+                        x: img.x + root.box-x * canvas-touch.unit;
+                        y: img.y + root.box-y * canvas-touch.unit;
+                        width: root.box-w * canvas-touch.unit;
+                        height: root.box-h * canvas-touch.unit;
+                        border-width: 1px;
+                        border-color: #ffffff;
+                        Rectangle {
+                            x: 1px;
+                            y: 1px;
+                            width: max(0px, parent.width - 2px);
+                            height: max(0px, parent.height - 2px);
+                            border-width: 1px;
+                            border-color: #000000;
+                        }
+                        // Its size while it is drawn.
+                        if root.drag-kind == 1: Rectangle {
+                            x: 4px;
+                            y: 4px;
+                            width: box-label.preferred-width + 10px;
+                            height: 20px;
+                            border-radius: 3px;
+                            background: #0f1217d0;
+                            box-label := Text {
+                                text: round(root.box-w) + " × " + round(root.box-h);
+                                color: #e2e8f0;
+                            }
                         }
                     }
 
@@ -494,6 +640,34 @@ export component AppWindow inherits Window {
                             }
                             double-clicked => { if (crop-box.has-box) { root.apply-crop(); } }
                         }
+                    }
+                }
+
+                // The magnifying glass over the zoom box, in place of the pointer (Slint has no
+                // zoom cursor): the lens is centred on the pointer, with a plus inside it.
+                if canvas-touch.magnifier: Rectangle {
+                    property <string> glass: "M 9 2 A 7 7 0 1 1 9 16 A 7 7 0 1 1 9 2 Z M 14 14 L 21 21 M 5.5 9 L 12.5 9 M 9 5.5 L 9 12.5";
+                    x: canvas-touch.mouse-x + flick.content-x - 9px;
+                    y: canvas-touch.mouse-y + flick.content-y - 9px;
+                    width: 24px;
+                    height: 24px;
+                    Path {
+                        width: 24px;
+                        height: 24px;
+                        viewbox-width: 24;
+                        viewbox-height: 24;
+                        commands: parent.glass;
+                        stroke: #000000;
+                        stroke-width: 4px;
+                    }
+                    Path {
+                        width: 24px;
+                        height: 24px;
+                        viewbox-width: 24;
+                        viewbox-height: 24;
+                        commands: parent.glass;
+                        stroke: #ffffff;
+                        stroke-width: 1.6px;
                     }
                 }
 

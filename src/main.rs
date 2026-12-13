@@ -352,6 +352,8 @@ fn handle_key(app: &AppWindow, state: &Shared, text: &str, ctrl: bool, shift: bo
     } else if is(Key::Escape) {
         if app.get_cropping() || app.get_resizing() {
             app.invoke_close_panels();
+        } else if app.get_has_zoom_box() {
+            app.invoke_clear_zoom_box();
         } else if app.get_showing_info() {
             app.invoke_toggle_info();
         } else if app.window().is_fullscreen() {
