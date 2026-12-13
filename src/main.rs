@@ -30,6 +30,9 @@ const CACHE_SIZE: usize = 5;
 const WHEEL_STEP: f32 = 50.0;
 /// Undo steps kept; each is a full copy of the picture.
 const UNDO_LIMIT: usize = 20;
+/// How long the start waits, once the window is ready, for the picture decoding alongside it
+/// before it opens the window with "Loading" (the picture follows when it is ready).
+const EARLY_WAIT: std::time::Duration = std::time::Duration::from_millis(200);
 
 /// A decoded picture, in the form the window shows, and the facts the footer shows about it.
 struct Picture {
@@ -84,6 +87,9 @@ struct State {
     editing: Option<Editing>,
     /// Pictures deleted to the Recycle Bin this session, last one last: Ctrl+Z brings them back.
     deleted: Vec<PathBuf>,
+    /// The folder's current picture, when it is still being decoded in the background: it is
+    /// shown as soon as it arrives.
+    waiting: Option<PathBuf>,
 }
 
 impl State {
@@ -149,16 +155,29 @@ fn main() {
         std::process::exit(i32::from(result.is_err()));
     }
 
+    // The picture asked for decodes while the window and OpenGL start (about 100 ms), not after.
+    let target = std::env::args_os().nth(1).map(PathBuf::from);
+    let early = target.as_ref().filter(|p| p.is_file()).map(|path| {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let path = path.clone();
+        std::thread::spawn(move || {
+            let _ = sender.send(decode::load(&path).map(Picture::from_loaded));
+        });
+        receiver
+    });
+
     choose_renderer();
     let app = AppWindow::new().expect("the window opens");
     let state: Shared = Rc::new(RefCell::new(State::default()));
     UI_STATE.with(|cell| *cell.borrow_mut() = Rc::downgrade(&state));
 
-    if let Some(arg) = std::env::args_os().nth(1) {
-        open_path(&app, &state, Path::new(&arg));
-    } else {
-        show_current(&app, &state);
+    if let Some(target) = target {
+        state.borrow_mut().folder = Folder::open(&target);
+        if let Some(receiver) = early {
+            take_early(&app, &state, receiver);
+        }
     }
+    show_current(&app, &state);
 
     let (weak, st) = (app.as_weak(), state.clone());
     app.on_navigate(move |step| {
@@ -667,7 +686,8 @@ fn save_as(app: &AppWindow, state: &Shared) -> bool {
 /// Shows the folder's current file, decoding it now unless a neighbour preload already did.
 fn show_current(app: &AppWindow, state: &Shared) {
     let (path, position, several) = {
-        let s = state.borrow();
+        let mut s = state.borrow_mut();
+        s.waiting = None;
         let position = format!("[{} / {}]", s.folder.index + 1, s.folder.files.len());
         (
             s.folder.current().map(Path::to_path_buf),
@@ -695,6 +715,13 @@ fn show_current(app: &AppWindow, state: &Shared) {
     app.set_window_title(format!("{name}  {position} — ImageView").into());
 
     let cached = state.borrow_mut().cached(&path);
+    let decoding = cached.is_none() && state.borrow().pending.contains(&path);
+    if decoding {
+        // A neighbour already being decoded (or the start's picture): not a second time.
+        show_loading(app, state, &path, &position, &name);
+        preload_neighbours(app, state);
+        return;
+    }
     let picture = match cached {
         Some(p) => Ok(p),
         None => decode::load(&path).map(|l| Arc::new(Picture::from_loaded(l))),
@@ -739,6 +766,88 @@ fn show_current(app: &AppWindow, state: &Shared) {
     preload_neighbours(app, state);
 }
 
+/// Takes the picture decoded during the start: at once when it is ready by then (or nearly);
+/// else the window opens saying it is loading, and the picture follows when it arrives.
+fn take_early(
+    app: &AppWindow,
+    state: &Shared,
+    receiver: std::sync::mpsc::Receiver<Result<Picture, String>>,
+) {
+    use std::sync::mpsc::RecvTimeoutError;
+    // The folder's own path for it, which the cache and browsing go by.
+    let Some(path) = state.borrow().folder.current().map(Path::to_path_buf) else {
+        return;
+    };
+    match receiver.recv_timeout(EARLY_WAIT) {
+        Ok(Ok(mut picture)) => {
+            picture.path = path;
+            state.borrow_mut().remember(Arc::new(picture));
+        }
+        // show_current decodes it again, and says why it can't be opened.
+        Ok(Err(_)) | Err(RecvTimeoutError::Disconnected) => {}
+        Err(RecvTimeoutError::Timeout) => {
+            state.borrow_mut().pending.push(path.clone());
+            let weak = app.as_weak();
+            std::thread::spawn(move || {
+                let decoded = receiver
+                    .recv()
+                    .unwrap_or_else(|_| Err("the picture could not be decoded".into()));
+                decoded_in_background(weak, path, decoded);
+            });
+        }
+    }
+}
+
+/// Hands a picture decoded on another thread to the UI thread: it joins the cache, and shows
+/// when it is the one the window is waiting for.
+fn decoded_in_background(
+    weak: slint::Weak<AppWindow>,
+    path: PathBuf,
+    decoded: Result<Picture, String>,
+) {
+    let _ = slint::invoke_from_event_loop(move || {
+        let Some(app) = weak.upgrade() else { return };
+        let Some(state) = UI_STATE.with(|cell| cell.borrow().upgrade()) else {
+            return;
+        };
+        let show = {
+            let mut s = state.borrow_mut();
+            s.pending.retain(|p| p != &path);
+            if let Ok(mut picture) = decoded {
+                picture.path = path.clone();
+                s.remember(Arc::new(picture));
+            }
+            s.waiting.as_ref() == Some(&path)
+        };
+        // A failed decode is not cached: show_current tries once more and says why.
+        if show {
+            show_current(&app, &state);
+        }
+    });
+}
+
+/// The folder's current picture is still being decoded in the background: says so, and
+/// `decoded_in_background` shows it when it arrives. The picture before stays on screen
+/// meanwhile, but edits, saving and the information panel see none.
+fn show_loading(app: &AppWindow, state: &Shared, path: &Path, position: &str, name: &str) {
+    {
+        let mut s = state.borrow_mut();
+        s.waiting = Some(path.to_path_buf());
+        s.shown = None;
+    }
+    // Plain dots: an ellipsis character could make the first text layout search other fonts.
+    if app.get_has_picture() {
+        app.set_status_before_zoom(status::line(&[position, name]).into());
+        app.set_status_after_zoom("loading...".into());
+    } else {
+        app.set_message(format!("Loading {name} ...").into());
+        app.set_status_before_zoom(status::line(&[position, name, "loading..."]).into());
+        app.set_status_after_zoom("".into());
+    }
+    app.set_status_date("".into());
+    refresh_info(app, state);
+}
+
 /// Decodes the next and previous pictures on background threads, so browsing waits for none.
 fn preload_neighbours(app: &AppWindow, state: &Shared) {
     let wanted: Vec<PathBuf> = {
@@ -754,19 +863,7 @@ fn preload_neighbours(app: &AppWindow, state: &Shared) {
         let weak = app.as_weak();
         std::thread::spawn(move || {
             let decoded = decode::load(&path).map(Picture::from_loaded);
-            let _ = slint::invoke_from_event_loop(move || {
-                if weak.upgrade().is_none() {
-                    return;
-                }
-                let Some(state) = UI_STATE.with(|cell| cell.borrow().upgrade()) else {
-                    return;
-                };
-                let mut s = state.borrow_mut();
-                s.pending.retain(|p| p != &path);
-                if let Ok(picture) = decoded {
-                    s.remember(Arc::new(picture));
-                }
-            });
+            decoded_in_background(weak, path, decoded);
         });
     }
 }
