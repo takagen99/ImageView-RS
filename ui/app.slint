@@ -135,6 +135,11 @@ export component AppWindow inherits Window {
     in-out property <bool> show-bars: false;
     // Shown by a click: they stay while the pointer moves, until the next click.
     in-out property <bool> bars-pinned: false;
+    // How far the bars have slid away, 0 (shown) to 1 (hidden). Only this is animated: their
+    // positions follow the window's size at once, also while an edge is being dragged (Windows'
+    // sizing loop holds animations back, which left the footer behind).
+    property <float> bars-hidden: root.fullscreen && !root.show-bars ? 1 : 0;
+    animate bars-hidden { duration: 180ms; easing: ease-out; }
     property <length> toolbar-height: 40px;
     property <length> footer-height: 24px;
     // The pointer over the picture, in view coordinates; it keeps its last value while the
@@ -287,8 +292,7 @@ export component AppWindow inherits Window {
                 x: 0;
                 width: parent.width;
                 height: root.toolbar-height;
-                y: !root.fullscreen || root.show-bars ? 0 : -self.height - 2px;
-                animate y { duration: 180ms; easing: ease-out; }
+                y: -(self.height + 2px) * root.bars-hidden;
                 background: #181d26;
                 HorizontalLayout {
                     padding: 6px;
@@ -609,8 +613,7 @@ export component AppWindow inherits Window {
                 x: 0;
                 width: parent.width;
                 height: root.footer-height;
-                y: !root.fullscreen || root.show-bars ? parent.height - self.height : parent.height + 2px;
-                animate y { duration: 180ms; easing: ease-out; }
+                y: parent.height - self.height + (self.height + 2px) * root.bars-hidden;
                 background: #181d26;
                 Rectangle { y: 0; height: 1px; background: #262c38; }
                 // Placed, not laid out: the footer's text must not size the window, whose size
