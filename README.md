@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/screenshots/app-icon.png" width="96" alt="ImageView icon"></p>
+
 # ImageView-RS
 
 [![Build](https://github.com/takagen99/ImageView-RS/actions/workflows/build.yml/badge.svg)](https://github.com/takagen99/ImageView-RS/actions/workflows/build.yml)
@@ -10,6 +12,28 @@ editing and information features from HakuView and IrfanView.
 Measured on the development PC (Windows 11, 60 Hz screen, opening a 2048 × 1536 JPEG until the
 window shows): about 173 ms with GPU drawing, 61 ms with CPU drawing, against 34 ms for the C++
 ImageView and 270 ms for HakuView. The Windows program is one 15 MB file.
+
+## Screenshots
+
+![The main window: toolbar, picture, and the IrfanView-style footer](docs/screenshots/main-window.png)
+
+| | |
+| --- | --- |
+| ![Image information panel](docs/screenshots/image-information.png) | ![Crop box with its size](docs/screenshots/crop.png) |
+| **Image information** (I): file, picture, encoding and camera details | **Crop** (C): drag a box, then its edges, corners or inside |
+| ![Resize panel](docs/screenshots/resize.png) | ![Set as wallpaper menu](docs/screenshots/wallpaper-menu.png) |
+| **Resize** (Ctrl+R): keep proportions, 25/50/75% | **Set as wallpaper**, as in IrfanView |
+
+![Full screen with the toolbar and footer shown](docs/screenshots/fullscreen.png)
+*Full screen: only the picture, until the pointer reaches an edge or you click; then the toolbar
+(with its close button) and the footer slide in together over it.*
+
+**File types** get their own icons in Explorer once ImageView is registered (Windows):
+
+![File-type icons for JPEG, PNG, GIF, WebP, BMP, TIFF, ICO, SVG, QOI, PBM, PGM and PPM](docs/screenshots/filetype-icons.png)
+
+The sample pictures in these screenshots were drawn for them; the app icon is drawn by
+`tools/make_app_icon.py`.
 
 ## What it does
 
@@ -132,6 +156,8 @@ cargo fmt
 | `src/install.rs` | `--install-desktop` (Windows registry, Linux desktop entry) |
 | `ui/app.slint` | The window: toolbar, picture, crop box, panels, footer |
 | `packaging/linux/` | The desktop entry the `.deb` installs |
+| `tools/make_app_icon.py` | Draws `assets/app.ico` and `assets/app.png` (needs Pillow) |
+| `docs/screenshots/` | The pictures in this README |
 
 ## Licence
 
