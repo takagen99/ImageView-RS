@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 /// Extensions ImageView opens (lowercase, without the dot).
 pub const IMAGE_EXTENSIONS: &[&str] = &[
-    "jpg", "jpeg", "jfif", "png", "gif", "webp", "bmp", "tif", "tiff", "ico", "qoi", "pbm", "pgm",
+    "jpg", "jpeg", "jfif", "png", "gif", "webp", "avif", "bmp", "tif", "tiff", "ico", "qoi", "pbm", "pgm",
     "ppm", "pnm", "svg",
 ];
 

@@ -37,7 +37,9 @@ The sample pictures in these screenshots were drawn for them; the app icon is dr
 
 ## What it does
 
-- Opens JPEG, PNG, GIF, WebP, BMP, TIFF, ICO, QOI, PBM/PGM/PPM and SVG.
+- Opens JPEG, PNG, GIF, WebP, AVIF, BMP, TIFF, ICO, QOI, PBM/PGM/PPM and SVG. AVIF is decoded
+  in pure Rust (zenavif, on rav1d), so no C library is needed; an animated AVIF shows its first
+  frame. Save as writes AVIF to the other formats only.
 - Browses the folder in natural order (`img2` before `img10`); the next and previous pictures
   are decoded in the background.
 - Mouse wheel: down = next picture, up = previous, while the picture fits the window; zoomed
@@ -85,7 +87,7 @@ open a 2048 × 1536 JPEG, against 61 ms with the CPU renderer (same PC). Where O
 (remote desktop, no drivers) ImageView uses the CPU renderer; `IMAGEVIEW_RENDERER=software` asks
 for it.
 
-Not yet: HEIC and AVIF (they need C libraries), drag and drop onto the window.
+Not yet: HEIC (it needs a C library), drag and drop onto the window.
 
 ## Keys
 
@@ -177,4 +179,7 @@ cargo fmt
 ## Licence
 
 GPL-3.0-or-later ([LICENSE](LICENSE)), as ImageView. Slint is used under its GPLv3 licence. The
-file-type icons are ImageView's, with PBM, PGM and PPM icons added in the same style.
+AVIF decoder, zenavif with rav1d-safe, is used under the AGPL-3.0, which GPLv3 section 13 allows
+to be combined with it; the program as distributed is then also under the AGPL-3.0's terms. The
+file-type icons are ImageView's, with PBM, PGM and PPM icons added in the same style, and an AVIF
+icon made from the WebP one.
