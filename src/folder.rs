@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 
 /// Extensions ImageView opens (lowercase, without the dot).
 pub const IMAGE_EXTENSIONS: &[&str] = &[
-    "jpg", "jpeg", "jfif", "png", "gif", "webp", "avif", "bmp", "tif", "tiff", "ico", "qoi", "pbm", "pgm",
-    "ppm", "pnm", "svg",
+    "jpg", "jpeg", "jfif", "png", "gif", "webp", "avif", "bmp", "tif", "tiff", "ico", "qoi", "pbm",
+    "pgm", "ppm", "pnm", "svg",
 ];
 
 pub fn is_image(path: &Path) -> bool {
@@ -104,13 +104,18 @@ impl Folder {
         self.files.get(self.index).map(PathBuf::as_path)
     }
 
-    /// Moves by `step` files, wrapping around at either end.
-    pub fn step(&mut self, step: isize) -> Option<&Path> {
+    /// Moves by `step` files. Past either end it goes round when `wrap`, else it stays and
+    /// gives `None`.
+    pub fn step(&mut self, step: isize, wrap: bool) -> Option<&Path> {
         if self.files.is_empty() {
             return None;
         }
         let n = self.files.len() as isize;
-        self.index = (self.index as isize + step).rem_euclid(n) as usize;
+        let to = self.index as isize + step;
+        if !wrap && !(0..n).contains(&to) {
+            return None;
+        }
+        self.index = to.rem_euclid(n) as usize;
         self.current()
     }
 
@@ -121,15 +126,20 @@ impl Folder {
         self.current()
     }
 
-    /// Neighbours worth decoding ahead: next first, then previous, then two away.
-    pub fn neighbours(&self) -> Vec<PathBuf> {
+    /// Up to `count` neighbours worth decoding ahead: next first, then previous, then two ahead
+    /// and two back. Past either end only when browsing goes round (`wrap`).
+    pub fn neighbours(&self, count: usize, wrap: bool) -> Vec<PathBuf> {
         let n = self.files.len();
         if n < 2 {
             return Vec::new();
         }
         let mut out = Vec::new();
-        for offset in [1isize, -1, 2] {
-            let i = (self.index as isize + offset).rem_euclid(n as isize) as usize;
+        for offset in [1isize, -1, 2, -2].into_iter().take(count) {
+            let to = self.index as isize + offset;
+            if !wrap && !(0..n as isize).contains(&to) {
+                continue;
+            }
+            let i = to.rem_euclid(n as isize) as usize;
             let path = &self.files[i];
             if i != self.index && !out.contains(path) {
                 out.push(path.clone());
@@ -190,7 +200,7 @@ mod tests {
     }
 
     #[test]
-    fn stepping_wraps_and_opening_selects_the_file() {
+    fn stepping_wraps_or_stops_and_opening_selects_the_file() {
         let dir = std::env::temp_dir().join(format!("imageview-folder-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         for name in ["b10.png", "b2.png", "notes.txt", ".hidden.png", "a.JPG"] {
@@ -200,9 +210,13 @@ mod tests {
         let names: Vec<String> = folder.files.iter().map(|p| file_name(p)).collect();
         assert_eq!(names, ["a.JPG", "b2.png", "b10.png"]);
         assert_eq!(folder.index, 1);
-        assert_eq!(folder.step(1).map(file_name), Some("b10.png".into()));
-        assert_eq!(folder.step(1).map(file_name), Some("a.JPG".into()));
-        assert_eq!(folder.step(-1).map(file_name), Some("b10.png".into()));
+        assert_eq!(folder.step(1, true).map(file_name), Some("b10.png".into()));
+        assert_eq!(folder.neighbours(3, false).len(), 1); // only the one before
+        assert_eq!(folder.neighbours(3, true).len(), 2); // the others, either way round
+        assert_eq!(folder.step(1, false), None); // stops at the last
+        assert_eq!(folder.index, 2);
+        assert_eq!(folder.step(1, true).map(file_name), Some("a.JPG".into()));
+        assert_eq!(folder.step(-1, true).map(file_name), Some("b10.png".into()));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

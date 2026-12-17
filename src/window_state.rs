@@ -42,19 +42,7 @@ impl Placement {
 }
 
 fn file() -> PathBuf {
-    #[cfg(windows)]
-    let base = std::env::var_os("APPDATA")
-        .map(PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir)
-        .join("ImageView");
-    #[cfg(not(windows))]
-    let base = std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config")
-        })
-        .join("imageview");
-    base.join("window.txt")
+    crate::settings::config_dir().join("window.txt")
 }
 
 fn load() -> Option<Placement> {

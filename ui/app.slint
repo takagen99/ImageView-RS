@@ -1,8 +1,11 @@
-// ImageView's window: toolbar, picture (with the crop box), resize panel, footer.
+// ImageView's window: toolbar, picture (with the crop box), panels (information, settings,
+// resize), footer.
 //
-// Labels are plain words: a character the system font lacks (an emoji, or a symbol such as ◀)
-// makes the first text layout search other fonts, which costs a noticeable part of a start.
+// Icons are drawn as paths and labels are plain words: a character the system font lacks (an
+// emoji, or a symbol such as ◀) makes the first text layout search other fonts, which costs a
+// noticeable part of a start.
 
+// A button with a word on it, in the panels.
 component ToolButton inherits Rectangle {
     in property <string> text;
     in property <bool> enabled: true;
@@ -28,6 +31,140 @@ component ToolButton inherits Rectangle {
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
     }
+}
+
+// A label under a button, shown once the pointer has rested on it for a moment. It hangs below
+// the toolbar, over the picture; at the right edge it lines up with the button's right side.
+component Tip inherits Rectangle {
+    in property <string> text;
+    in property <bool> hovering;
+    in property <bool> align-right;
+    property <bool> shown;
+    changed hovering => { if (!self.hovering) { self.shown = false; } }
+    Timer {
+        interval: 450ms;
+        running: root.hovering && !root.shown;
+        triggered => { root.shown = true; }
+    }
+    if root.shown && root.text != "": Rectangle {
+        y: root.height + 8px;
+        x: root.align-right ? root.width - self.width : 0;
+        width: tip-label.preferred-width + 14px;
+        height: 22px;
+        border-radius: 4px;
+        background: #0f1217;
+        border-width: 1px;
+        border-color: #2f3746;
+        tip-label := Text { text: root.text; color: #e2e8f0; font-size: 12px; }
+    }
+}
+
+// A toolbar button that shows an icon: SVG path commands in a 16 × 16 box, drawn as lines (a
+// symbol typed as text would make the first text layout search other fonts).
+component IconButton inherits Rectangle {
+    in property <string> icon;
+    in property <string> tip;
+    in property <bool> tip-right: false;
+    in property <bool> enabled: true;
+    in property <bool> active: false;
+    callback clicked();
+    width: 32px;
+    height: 28px;
+    border-radius: 4px;
+    // Flat, as the full-screen button: a background only on hover, press, or while active.
+    background: !root.enabled ? transparent
+        : root.active ? #0369a1
+        : touch.pressed ? #334155 : touch.has-hover ? #2a3342 : transparent;
+    border-width: root.active ? 1px : 0;
+    border-color: #38bdf8;
+    Path {
+        width: 16px;
+        height: 16px;
+        viewbox-width: 16;
+        viewbox-height: 16;
+        commands: root.icon;
+        stroke: root.enabled ? #e2e8f0 : #5b6474;
+        stroke-width: 1.5px;
+        stroke-line-cap: round;
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    Tip { text: root.tip; hovering: touch.has-hover && !touch.pressed; align-right: root.tip-right; }
+}
+
+// An on/off switch.
+component Toggle inherits Rectangle {
+    in-out property <bool> checked;
+    callback toggled();
+    width: 34px;
+    height: 18px;
+    border-radius: 9px;
+    background: root.checked ? #0369a1 : #2f3746;
+    Rectangle {
+        x: root.checked ? root.width - self.width - 2px : 2px;
+        y: 2px;
+        width: 14px;
+        height: 14px;
+        border-radius: 7px;
+        background: #f1f5f9;
+        animate x { duration: 100ms; }
+    }
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.checked = !root.checked;
+            root.toggled();
+        }
+    }
+}
+
+// One line of the Settings panel: what it is, a note under it, and its control on the right.
+component SettingRow inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> note;
+    padding-left: 10px;
+    padding-right: 10px;
+    padding-top: 6px;
+    padding-bottom: 6px;
+    spacing: 16px;
+    VerticalLayout {
+        horizontal-stretch: 1;
+        alignment: center;
+        spacing: 2px;
+        Text { text: root.label; color: #f1f5f9; wrap: word-wrap; }
+        if root.note != "": Text { text: root.note; color: #94a3b8; font-size: 11px; wrap: word-wrap; }
+    }
+    VerticalLayout {
+        alignment: center;
+        @children
+    }
+}
+
+// One of a few choices, as a row of buttons.
+component Choice inherits HorizontalLayout {
+    in property <[string]> options;
+    in-out property <int> selected;
+    callback chosen();
+    spacing: 4px;
+    alignment: end;
+    for option[i] in root.options: ToolButton {
+        text: option;
+        active: i == root.selected;
+        clicked => {
+            root.selected = i;
+            root.chosen();
+        }
+    }
+}
+
+// A heading between groups of settings.
+component SettingHeading inherits Rectangle {
+    in property <string> text;
+    height: 32px;
+    Text { x: 4px; y: 12px; text: root.text; color: #38bdf8; font-weight: 700; }
 }
 
 // A row of a drop-down menu: the action, and its shortcut on the right.
@@ -71,6 +208,7 @@ component CloseButton inherits Rectangle {
         stroke-width: 1.6px;
     }
     touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+    Tip { text: "Leave full screen (Esc)"; hovering: touch.has-hover && !touch.pressed; align-right: true; }
 }
 
 // The enter-full-screen button: four corner brackets, drawn as lines. It sits at the toolbar's
@@ -89,6 +227,7 @@ component FullscreenButton inherits Rectangle {
         stroke-width: 1.6px;
     }
     touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+    Tip { text: "Full screen (F11)"; hovering: touch.has-hover && !touch.pressed; align-right: true; }
 }
 
 component Separator inherits Rectangle {
@@ -216,6 +355,29 @@ export component AppWindow inherits Window {
     // A short message in the footer ("Wallpaper set (fill)"), cleared by Rust after a while.
     in property <string> notice;
 
+    // Settings panel. Rust loads the values at start and saves them on settings-changed.
+    in-out property <bool> showing-settings: false;
+    in-out property <bool> setting-wrap: true;
+    in-out property <int> setting-wheel: 0;          // 0 changes the picture, 1 zooms
+    in-out property <int> setting-open-zoom: 0;      // 0 fit large ones, 1 fit all, 2 100%
+    in-out property <bool> setting-keep-zoom: false;
+    in-out property <int> setting-background: 0;     // 0 dark, 1 black, 2 checkerboard
+    in-out property <bool> setting-start-fullscreen: false;
+    in-out property <bool> setting-remember-window: true;
+    in-out property <int> setting-jpeg: 3;           // index into 70, 80, 90, 95, 100
+    in-out property <bool> setting-confirm-delete: false;
+    in-out property <bool> setting-confirm-leave: true;
+    in-out property <bool> setting-keep-date: false;
+    in-out property <int> setting-renderer: 0;       // 0 GPU, 1 CPU
+    in-out property <int> setting-preload: 3;
+    callback settings-changed();
+    // How far each side panel has slid out to the right: 0 shown, 1 gone.
+    property <float> info-out: root.showing-info ? 0 : 1;
+    animate info-out { duration: 160ms; easing: ease-out; }
+    property <float> settings-out: root.showing-settings ? 0 : 1;
+    animate settings-out { duration: 160ms; easing: ease-out; }
+    callback reset-settings();
+
     callback open-file();
     callback navigate(int);            // +1 next, -1 previous
     callback wheel-navigate(float);    // wheel delta in pixels: Rust decides when it is a step
@@ -235,8 +397,9 @@ export component AppWindow inherits Window {
     // Picture size in logical pixels at 100%: one picture pixel per screen pixel.
     property <length> pic-w: root.picture.width * 1phx;
     property <length> pic-h: root.picture.height * 1phx;
-    // Fit shrinks a large picture to the view and never enlarges a small one.
+    // Fit shrinks a large picture to the view; it enlarges a small one only with "Fit all".
     property <float> fit-zoom: (root.pic-w <= 0 || root.pic-h <= 0) ? 1.0
+        : root.setting-open-zoom == 1 ? min(view.width / root.pic-w, view.height / root.pic-h)
         : min(1.0, min(view.width / root.pic-w, view.height / root.pic-h));
     out property <float> shown-zoom: root.fit ? root.fit-zoom : root.zoom;
     out property <int> zoom-percent: round(root.shown-zoom * 100);
@@ -261,6 +424,32 @@ export component AppWindow inherits Window {
         root.fit = true;
         flick.content-x = 0px;
         flick.content-y = 0px;
+    }
+    // A picture has been put on screen: shown as the settings say. `had-picture`: one was on
+    // screen before, whose zoom and place "Keep the zoom" carries over.
+    public function picture-shown(had-picture: bool) {
+        if (root.setting-keep-zoom && had-picture) {
+            flick.content-x = clamp(flick.content-x, view.width - flick.content-width, 0px);
+            flick.content-y = clamp(flick.content-y, view.height - flick.content-height, 0px);
+        } else if (root.setting-open-zoom == 2) {
+            root.fit = false;
+            root.zoom = 1.0;
+            flick.content-x = clamp((view.width - flick.content-width) / 2, view.width - flick.content-width, 0px);
+            flick.content-y = clamp((view.height - flick.content-height) / 2, view.height - flick.content-height, 0px);
+        } else {
+            root.fit-to-window();
+        }
+    }
+    public function toggle-settings() {
+        if (root.showing-settings) {
+            root.showing-settings = false;
+            keys.focus();
+        } else {
+            root.cropping = false;
+            root.resizing = false;
+            if (root.showing-info) { root.toggle-info(); }
+            root.showing-settings = true;
+        }
     }
     public function zoom-center(factor: float) {
         root.zoom-by(factor, view.width / 2, view.height / 2);
@@ -361,17 +550,54 @@ export component AppWindow inherits Window {
                 background: #181d26;
                 HorizontalLayout {
                     padding: 6px;
-                    spacing: 5px;
-                    ToolButton { text: "Open"; clicked => { root.open-file(); } }
-                    ToolButton { text: "Prev"; enabled: root.has-files; clicked => { root.navigate(-1); } }
-                    ToolButton { text: "Next"; enabled: root.has-files; clicked => { root.navigate(1); } }
+                    spacing: 4px;
+                    IconButton {
+                        tip: "Open (Ctrl+O)";
+                        icon: "M 1.5 3.5 L 6 3.5 L 7.5 5.5 L 14.5 5.5 L 14.5 13 L 1.5 13 Z";
+                        clicked => { root.open-file(); }
+                    }
+                    IconButton {
+                        tip: "Previous picture (Left)";
+                        icon: "M 10 3 L 5 8 L 10 13";
+                        enabled: root.has-files;
+                        clicked => { root.navigate(-1); }
+                    }
+                    IconButton {
+                        tip: "Next picture (Right)";
+                        icon: "M 6 3 L 11 8 L 6 13";
+                        enabled: root.has-files;
+                        clicked => { root.navigate(1); }
+                    }
                     Separator { }
-                    ToolButton { text: "Rotate L"; enabled: root.has-picture; clicked => { root.edit("rotate-left"); } }
-                    ToolButton { text: "Rotate R"; enabled: root.has-picture; clicked => { root.edit("rotate-right"); } }
-                    ToolButton { text: "Flip H"; enabled: root.has-picture; clicked => { root.edit("flip-h"); } }
-                    ToolButton { text: "Flip V"; enabled: root.has-picture; clicked => { root.edit("flip-v"); } }
-                    ToolButton {
-                        text: root.cropping && root.sel-w >= 1 ? "Apply crop" : "Crop";
+                    IconButton {
+                        tip: "Rotate left (L)";
+                        icon: "M 11.54 11.54 A 5 5 0 1 0 3 8 M 0.8 5.8 L 3 8.2 L 5.2 5.8";
+                        enabled: root.has-picture;
+                        clicked => { root.edit("rotate-left"); }
+                    }
+                    IconButton {
+                        tip: "Rotate right (R)";
+                        icon: "M 4.46 11.54 A 5 5 0 1 1 13 8 M 10.8 5.8 L 13 8.2 L 15.2 5.8";
+                        enabled: root.has-picture;
+                        clicked => { root.edit("rotate-right"); }
+                    }
+                    IconButton {
+                        tip: "Flip horizontally (H)";
+                        icon: "M 8 1.5 L 8 14.5 M 5.5 4 L 1.5 12 L 5.5 12 Z M 10.5 4 L 14.5 12 L 10.5 12 Z";
+                        enabled: root.has-picture;
+                        clicked => { root.edit("flip-h"); }
+                    }
+                    IconButton {
+                        tip: "Flip vertically (V)";
+                        icon: "M 1.5 8 L 14.5 8 M 4 5.5 L 12 1.5 L 12 5.5 Z M 4 10.5 L 12 14.5 L 12 10.5 Z";
+                        enabled: root.has-picture;
+                        clicked => { root.edit("flip-v"); }
+                    }
+                    IconButton {
+                        // A check mark once there is a box to apply.
+                        tip: root.cropping && root.sel-w >= 1 ? "Apply crop (Enter)" : root.cropping ? "Cancel crop (Esc)" : "Crop (C)";
+                        icon: root.cropping && root.sel-w >= 1 ? "M 2.5 8.5 L 6 12 L 13.5 4"
+                            : "M 4 1 L 4 12 L 15 12 M 1 4 L 12 4 L 12 15";
                         enabled: root.has-picture;
                         active: root.cropping;
                         clicked => {
@@ -380,18 +606,70 @@ export component AppWindow inherits Window {
                             else { root.start-crop(); }
                         }
                     }
-                    ToolButton { text: "Resize"; enabled: root.has-picture; active: root.resizing; clicked => { root.open-resize(); } }
-                    ToolButton { text: "Undo"; enabled: root.can-undo; clicked => { root.undo(); } }
+                    IconButton {
+                        tip: "Resize (Ctrl+R)";
+                        icon: "M 3 13 L 13 3 M 8.5 3 L 13 3 L 13 7.5 M 3 8.5 L 3 13 L 7.5 13";
+                        enabled: root.has-picture;
+                        active: root.resizing;
+                        clicked => { root.open-resize(); }
+                    }
+                    IconButton {
+                        tip: "Undo (Ctrl+Z)";
+                        icon: "M 5 3 L 2 6 L 5 9 M 2 6 L 10 6 A 4 4 0 0 1 10 14 L 6 14";
+                        enabled: root.can-undo;
+                        clicked => { root.undo(); }
+                    }
                     Separator { }
-                    ToolButton { text: "Save"; enabled: root.modified; clicked => { root.save(); } }
-                    ToolButton { text: "Save as"; enabled: root.has-picture; clicked => { root.save-as(); } }
+                    IconButton {
+                        tip: "Save (Ctrl+S)";
+                        icon: "M 2 2 L 11.5 2 L 14 4.5 L 14 14 L 2 14 Z M 5 2 L 5 6 L 10.5 6 L 10.5 2 M 4.5 14 L 4.5 9.5 L 11.5 9.5 L 11.5 14";
+                        enabled: root.modified;
+                        clicked => { root.save(); }
+                    }
+                    IconButton {
+                        tip: "Save as (Ctrl+Shift+S)";
+                        icon: "M 7 12 L 1.5 12 L 1.5 1.5 L 9 1.5 L 11 3.5 L 11 6.5 M 4 1.5 L 4 4.5 L 8.5 4.5 L 8.5 1.5 M 9 14.5 L 15 8.5 M 9 14.5 L 9 12.5 L 13.5 8 M 9 14.5 L 11 14.5 L 15 10.5";
+                        enabled: root.has-picture;
+                        clicked => { root.save-as(); }
+                    }
                     Separator { }
-                    ToolButton { text: "Fit"; enabled: root.has-picture; clicked => { root.fit-to-window(); } }
-                    ToolButton { text: "1:1"; enabled: root.has-picture; clicked => { root.actual-size(); } }
+                    IconButton {
+                        // One button for both: fitted, it offers 100%; otherwise it fits.
+                        tip: root.fit ? "Actual size, 100% (1)" : "Fit to window (0)";
+                        icon: root.fit
+                            ? "M 2.5 4.5 L 4.5 3 L 4.5 13 M 11.5 4.5 L 13.5 3 L 13.5 13 M 8 6 L 8 6.1 M 8 10.5 L 8 10.6"
+                            : "M 1.5 2.5 L 1.5 13.5 M 14.5 2.5 L 14.5 13.5 M 4.5 8 L 11.5 8 M 6.5 5.5 L 4 8 L 6.5 10.5 M 9.5 5.5 L 12 8 L 9.5 10.5";
+                        enabled: root.has-picture;
+                        clicked => {
+                            if (root.fit) { root.actual-size(); } else { root.fit-to-window(); }
+                        }
+                    }
                     Separator { }
-                    ToolButton { text: "Info"; enabled: root.has-picture; active: root.showing-info; clicked => { root.toggle-info(); } }
-                    wallpaper-button := ToolButton { text: "Wallpaper"; enabled: root.has-picture; clicked => { wallpaper-menu.show(); } }
+                    wallpaper-button := IconButton {
+                        tip: "Set as wallpaper";
+                        icon: "M 1.5 2.5 L 14.5 2.5 L 14.5 11 L 1.5 11 Z M 5.5 14 L 10.5 14 M 8 11 L 8 14 M 3.5 9 L 6.5 5.5 L 8.5 7.5 L 10 6 L 12.5 9";
+                        enabled: root.has-picture;
+                        clicked => { wallpaper-menu.show(); }
+                    }
                     Rectangle { horizontal-stretch: 1; }
+                    IconButton {
+                        tip: "Image information (I)";
+                        tip-right: true;
+                        icon: "M 8 1.5 A 6.5 6.5 0 1 1 8 14.5 A 6.5 6.5 0 1 1 8 1.5 Z M 8 7 L 8 11.5 M 8 4.5 L 8 4.6";
+                        enabled: root.has-picture;
+                        active: root.showing-info;
+                        clicked => {
+                            root.showing-settings = false;
+                            root.toggle-info();
+                        }
+                    }
+                    IconButton {
+                        tip: "Settings";
+                        tip-right: true;
+                        icon: "M 8 4 A 4 4 0 1 1 8 12 A 4 4 0 1 1 8 4 Z M 8 6.2 A 1.8 1.8 0 1 1 8 9.8 A 1.8 1.8 0 1 1 8 6.2 Z M 8 4 L 8 1.5 M 8 12 L 8 14.5 M 4 8 L 1.5 8 M 12 8 L 14.5 8 M 5.17 5.17 L 3.4 3.4 M 10.83 5.17 L 12.6 3.4 M 5.17 10.83 L 3.4 12.6 M 10.83 10.83 L 12.6 12.6";
+                        active: root.showing-settings;
+                        clicked => { root.toggle-settings(); }
+                    }
                     // Top right: enter full screen in a window, leave it in full screen.
                     if !root.fullscreen: FullscreenButton { clicked => { root.toggle-fullscreen(); } }
                     if root.fullscreen: CloseButton { clicked => { root.toggle-fullscreen(); } }
@@ -404,7 +682,7 @@ export component AppWindow inherits Window {
                 y: root.fullscreen ? 0 : root.toolbar-height;
                 width: parent.width;
                 height: parent.height - (root.fullscreen ? 0 : root.toolbar-height + root.footer-height);
-                background: root.fullscreen ? #000000 : #12151b;
+                background: root.fullscreen || root.setting-background == 1 ? #000000 : #12151b;
                 clip: true;
 
                 flick := Flickable {
@@ -412,6 +690,16 @@ export component AppWindow inherits Window {
                     interactive: false;
                     content-width: max(view.width, root.pic-w * root.shown-zoom);
                     content-height: max(view.height, root.pic-h * root.shown-zoom);
+                    // Behind the picture, a checkerboard that shows its transparent parts.
+                    if root.setting-background == 2 && root.has-picture: Image {
+                        x: img.x;
+                        y: img.y;
+                        width: img.width;
+                        height: img.height;
+                        source: @image-url("checker.png");
+                        horizontal-tiling: repeat;
+                        vertical-tiling: repeat;
+                    }
                     img := Image {
                         source: root.picture;
                         width: root.pic-w * root.shown-zoom;
@@ -489,7 +777,10 @@ export component AppWindow inherits Window {
                             }
                         }
                         scroll-event(event) => {
-                            if (event.modifiers.control) {
+                            // "Mouse wheel: zooms" swaps the wheel and Ctrl + wheel.
+                            if (root.setting-wheel == 1 && event.modifiers.control) {
+                                if (!root.cropping) { root.wheel-navigate(event.delta-y / 1px); }
+                            } else if (event.modifiers.control || root.setting-wheel == 1) {
                                 root.zoom-by(event.delta-y > 0 ? 1.18 : 1.0 / 1.18,
                                     self.mouse-x + flick.content-x, self.mouse-y + flick.content-y);
                             } else if (flick.content-height > view.height + 0.5px || flick.content-width > view.width + 0.5px) {
@@ -682,22 +973,33 @@ export component AppWindow inherits Window {
                     x: 20px;
                 }
 
+                // A click beside an open side panel closes it (and does nothing else).
+                if root.showing-info || root.showing-settings: TouchArea {
+                    clicked => {
+                        if (root.showing-settings) { root.toggle-settings(); }
+                        if (root.showing-info) { root.toggle-info(); }
+                    }
+                }
+
                 // ---- Image information ----
-                if root.showing-info: Rectangle {
+                // Slides in from the right edge, as Settings does.
+                if root.info-out < 1: Rectangle {
                     // As tall as its rows, scrolling only when the view is shorter; in full screen
                     // it stays between the toolbar and the footer, which may slide in over it.
                     property <length> top: root.fullscreen ? root.toolbar-height + 12px : 12px;
                     property <length> room: parent.height - self.top - (root.fullscreen ? root.footer-height + 12px : 12px);
                     width: min(660px, parent.width - 24px);
                     height: min(self.room, info-header.preferred-height + info-list.preferred-height + 2px);
-                    x: (parent.width - self.width) / 2;
+                    x: parent.width - self.width - 12px + (self.width + 24px) * root.info-out;
                     y: self.top;
                     border-radius: 8px;
                     background: #181d26;
                     border-width: 1px;
                     border-color: #2f3746;
                     clip: true;
-                    TouchArea { }  // clicks and the wheel on the panel stay on the panel
+                    // Clicks and the wheel on the panel stay on the panel: a wheel its list cannot use must
+                    // not change the picture.
+                    TouchArea { scroll-event(event) => { accept } }
                     VerticalLayout {
                         info-header := HorizontalLayout {
                             padding: 12px;
@@ -744,6 +1046,115 @@ export component AppWindow inherits Window {
                     }
                 }
 
+                // ---- Settings ----
+                if root.settings-out < 1: Rectangle {
+                    property <length> top: root.fullscreen ? root.toolbar-height + 12px : 12px;
+                    property <length> room: parent.height - self.top - (root.fullscreen ? root.footer-height + 12px : 12px);
+                    width: min(620px, parent.width - 24px);
+                    height: min(self.room, settings-header.preferred-height + settings-list.preferred-height + 2px);
+                    x: parent.width - self.width - 12px + (self.width + 24px) * root.settings-out;
+                    y: self.top;
+                    border-radius: 8px;
+                    background: #181d26;
+                    border-width: 1px;
+                    border-color: #2f3746;
+                    clip: true;
+                    // Clicks and the wheel on the panel stay on the panel: a wheel its list cannot use must
+                    // not change the picture.
+                    TouchArea { scroll-event(event) => { accept } }
+                    VerticalLayout {
+                        settings-header := HorizontalLayout {
+                            padding: 12px;
+                            spacing: 6px;
+                            Text {
+                                text: "Settings";
+                                color: #f8fafc;
+                                font-size: 14px;
+                                font-weight: 700;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                            }
+                            ToolButton { text: "Defaults"; clicked => { root.reset-settings(); } }
+                            ToolButton { text: "Close"; clicked => { root.toggle-settings(); } }
+                        }
+                        Flickable {
+                            vertical-stretch: 1;
+                            content-height: settings-list.preferred-height;
+                            settings-list := VerticalLayout {
+                                padding-left: 12px;
+                                padding-right: 12px;
+                                padding-bottom: 12px;
+                                SettingHeading { text: "Browsing"; }
+                                SettingRow {
+                                    label: "Go round from the last picture to the first";
+                                    note: "Off: browsing stops at the last picture and at the first.";
+                                    Toggle { checked <=> root.setting-wrap; toggled => { root.settings-changed(); } }
+                                }
+                                SettingRow {
+                                    label: "Mouse wheel";
+                                    note: "Ctrl + wheel does the other.";
+                                    Choice { options: ["Changes picture", "Zooms"]; selected <=> root.setting-wheel; chosen => { root.settings-changed(); } }
+                                }
+                                SettingHeading { text: "Display"; }
+                                SettingRow {
+                                    label: "Opening a picture";
+                                    note: "Fit large ones leaves small pictures at 100%. Fit also follows this.";
+                                    Choice { options: ["Fit large ones", "Fit all", "100%"]; selected <=> root.setting-open-zoom; chosen => { root.settings-changed(); } }
+                                }
+                                SettingRow {
+                                    label: "Keep the zoom when changing picture";
+                                    note: "The next picture opens at the same zoom and place, to compare them.";
+                                    Toggle { checked <=> root.setting-keep-zoom; toggled => { root.settings-changed(); } }
+                                }
+                                SettingRow {
+                                    label: "Background";
+                                    note: "The checkerboard shows transparent parts. Full screen is always black.";
+                                    Choice { options: ["Dark", "Black", "Checkerboard"]; selected <=> root.setting-background; chosen => { root.settings-changed(); } }
+                                }
+                                SettingRow {
+                                    label: "Start in full screen";
+                                    Toggle { checked <=> root.setting-start-fullscreen; toggled => { root.settings-changed(); } }
+                                }
+                                SettingHeading { text: "Window"; }
+                                SettingRow {
+                                    label: "Remember window position and size";
+                                    Toggle { checked <=> root.setting-remember-window; toggled => { root.settings-changed(); } }
+                                }
+                                SettingHeading { text: "Editing and files"; }
+                                SettingRow {
+                                    label: "JPEG quality when saving";
+                                    Choice { options: ["70", "80", "90", "95", "100"]; selected <=> root.setting-jpeg; chosen => { root.settings-changed(); } }
+                                }
+                                SettingRow {
+                                    label: "Ask before deleting with Del";
+                                    note: "Deleted pictures go to the Recycle Bin either way.";
+                                    Toggle { checked <=> root.setting-confirm-delete; toggled => { root.settings-changed(); } }
+                                }
+                                SettingRow {
+                                    label: "Ask to save changes before leaving an edited picture";
+                                    note: "Off: unsaved changes are dropped.";
+                                    Toggle { checked <=> root.setting-confirm-leave; toggled => { root.settings-changed(); } }
+                                }
+                                SettingRow {
+                                    label: "Keep the file's date when saving over it";
+                                    Toggle { checked <=> root.setting-keep-date; toggled => { root.settings-changed(); } }
+                                }
+                                SettingHeading { text: "Advanced"; }
+                                SettingRow {
+                                    label: "Renderer";
+                                    note: "GPU pans smoothly; CPU opens faster. Takes effect at the next start.";
+                                    Choice { options: ["GPU", "CPU"]; selected <=> root.setting-renderer; chosen => { root.settings-changed(); } }
+                                }
+                                SettingRow {
+                                    label: "Pictures decoded ahead";
+                                    note: "Neighbours decoded in the background, so browsing does not wait.";
+                                    Choice { options: ["0", "1", "2", "3", "4"]; selected <=> root.setting-preload; chosen => { root.settings-changed(); } }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 // ---- Resize panel ----
                 // Always there, shown when resizing: its fields are reached by id from the root.
                 Rectangle {
@@ -756,7 +1167,7 @@ export component AppWindow inherits Window {
                     background: #181d26;
                     border-width: 1px;
                     border-color: #2f3746;
-                    TouchArea { enabled: root.resizing; }  // clicks on the panel stay on the panel
+                    TouchArea { enabled: root.resizing; scroll-event(event) => { accept } }  // clicks and the wheel stay on the panel
                     panel := VerticalLayout {
                         padding: 12px;
                         spacing: 10px;

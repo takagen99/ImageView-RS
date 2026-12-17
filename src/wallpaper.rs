@@ -83,7 +83,7 @@ fn prepare(source: &Path, pixels: &RgbaImage, edited: bool) -> Result<PathBuf, S
         std::fs::copy(source, &target).map_err(|e| format!("can't copy the picture: {e}"))?;
     } else {
         target = folder.join(format!("wallpaper-{}.png", stamp()));
-        crate::edit::save(pixels, &target)?;
+        crate::edit::save(pixels, &target, crate::edit::JPEG_QUALITY)?;
     }
     // Earlier wallpapers ImageView wrote are no longer shown; the saved previous one stays.
     if let Ok(entries) = std::fs::read_dir(&folder) {

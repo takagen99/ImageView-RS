@@ -24,6 +24,10 @@ ImageView and 270 ms for HakuView. The Windows program is one 15 MB file.
 | ![Resize panel](docs/screenshots/resize.png) | ![Set as wallpaper menu](docs/screenshots/wallpaper-menu.png) |
 | **Resize** (Ctrl+R): keep proportions, 25/50/75% | **Set as wallpaper**, as in IrfanView |
 
+![Settings panel](docs/screenshots/settings.png)
+*Settings (the gear at the top right): browsing, display, window, editing and renderer choices,
+applied at once and kept between runs.*
+
 ![Full screen with the toolbar and footer shown](docs/screenshots/fullscreen.png)
 *Full screen: only the picture, until the pointer reaches an edge or you click; then the toolbar
 (with its close button) and the footer slide in together over it.*
@@ -40,12 +44,17 @@ The sample pictures in these screenshots were drawn for them; the app icon is dr
 - Opens JPEG, PNG, GIF, WebP, AVIF, BMP, TIFF, ICO, QOI, PBM/PGM/PPM and SVG. AVIF is decoded
   in pure Rust (zenavif, on rav1d), so no C library is needed; an animated AVIF shows its first
   frame. Save as writes AVIF to the other formats only.
-- Browses the folder in natural order (`img2` before `img10`); the next and previous pictures
-  are decoded in the background.
+- Toolbar of icons, each with a label and its shortcut when the pointer rests on it. Image
+  information, Settings and full screen sit at the right.
+- Browses the folder in natural order (`img2` before `img10`), going round from the last picture
+  to the first or stopping there (Settings); the next and previous pictures are decoded in the
+  background.
 - Mouse wheel: down = next picture, up = previous, while the picture fits the window; zoomed
   past it, the wheel scrolls the picture (Shift + wheel sideways). Ctrl + wheel zooms at the
   pointer.
-- Fit (shrinks large pictures, never enlarges small ones), 1:1, right- or middle-drag to pan.
+- Fit (shrinks large pictures; enlarges small ones too with "Fit all" in Settings) and 1:1 share
+  one toolbar button that switches between them; right- or middle-drag to pan.
+- Image information and Settings slide in at the right; a click beside them closes them.
 - Zoom box, as in IrfanView: drag a box on the picture; over it the pointer becomes a
   magnifying glass, and a click zooms so the box fills the window. A click outside it or Esc
   clears it, and Crop (C) starts from it.
@@ -58,8 +67,9 @@ The sample pictures in these screenshots were drawn for them; the app icon is dr
 - Footer as in IrfanView: `[12 / 26] · name · 2048 × 1536 × 24 BPP · 45% · file size / memory`,
   and the file's date at the right edge.
 - Edit: rotate, flip, crop (drag a box, then drag its edges, corners or inside), resize (with
-  proportions and 25/50/75% presets), undo. Save keeps the format (JPEG at quality 95); Save as
-  converts by extension. Leaving an edited picture asks whether to save it.
+  proportions and 25/50/75% presets), undo. Save keeps the format (JPEG at quality 95, or as
+  set in Settings); Save as converts by extension. Leaving an edited picture asks whether to
+  save it.
 - Image information (I): one panel of sections with what IrfanView's Image properties and
   HakuView's Media Inspector show. File: name, folder, path, format, disk size, dates, position
   in the folder. Picture: size and megapixels, aspect ratio, colours, transparency, unique
@@ -78,14 +88,26 @@ The sample pictures in these screenshots were drawn for them; the app icon is dr
 - Remembers where the window was: position, size and maximized, saved on closing (in
   `%APPDATA%\ImageView\window.txt`, or `~/.config/imageview/window.txt`). A place that is no
   longer on a screen is not used; on Wayland the desktop places windows, so only the size is
-  kept.
+  kept. Settings can turn this off.
+- Settings (the gear at the top right), saved in `settings.txt` in the same folder:
+  - Browsing: go round from the last picture to the first, or stop; the mouse wheel changes the
+    picture or zooms (Ctrl + wheel does the other).
+  - Display: open pictures fitting large ones, fitting all, or at 100%; keep the zoom and place
+    when changing picture, to compare pictures; a dark, black or checkerboard background (the
+    checkerboard shows transparency); start in full screen.
+  - Window: remember its position and size.
+  - Editing and files: JPEG quality (70 to 100); ask before deleting with Del; ask to save
+    changes before leaving an edited picture (off: they are dropped); keep the file's date when
+    saving over it.
+  - Advanced: GPU or CPU renderer (from the next start); how many pictures to decode ahead,
+    0 to 4.
 - File types with their own icons on Windows; a desktop entry on Linux.
 
 Drawing uses the GPU (OpenGL, through Slint's FemtoVG renderer), which waits for the screen's
 refresh, so fast panning in full screen does not tear. It costs start-up time: about 173 ms to
 open a 2048 × 1536 JPEG, against 61 ms with the CPU renderer (same PC). Where OpenGL is missing
-(remote desktop, no drivers) ImageView uses the CPU renderer; `IMAGEVIEW_RENDERER=software` asks
-for it.
+(remote desktop, no drivers) ImageView uses the CPU renderer. Settings > Renderer chooses it,
+and `IMAGEVIEW_RENDERER=software` (or `femtovg`) overrides that for one run.
 
 Not yet: HEIC (it needs a C library), drag and drop onto the window.
 
@@ -107,7 +129,7 @@ Not yet: HEIC (it needs a C library), drag and drop onto the window.
 | I | Image information |
 | Ctrl+Shift+C / F / T / X | Wallpaper: centered / fill / tiled / stretched (proportional); stretched has no key, since Ctrl+Shift+S is Save as |
 | Ctrl+Shift+P | Previous wallpaper |
-| Esc | Close a panel, clear the zoom box, leave full screen, or quit |
+| Esc | Close a panel (Settings too), clear the zoom box, leave full screen, or quit |
 
 ## Install
 
@@ -170,6 +192,7 @@ cargo fmt
 | `src/wallpaper.rs` | Set as wallpaper (Windows, GNOME) |
 | `src/recycle.rs` | Delete to and restore from the Recycle Bin / trash |
 | `src/window_state.rs` | Remembering the window's place |
+| `src/settings.rs` | The Settings panel's choices and `settings.txt` |
 | `src/install.rs` | `--install-desktop` (Windows registry, Linux desktop entry) |
 | `ui/app.slint` | The window: toolbar, picture, crop box, panels, footer |
 | `packaging/linux/` | The desktop entry the `.deb` installs |

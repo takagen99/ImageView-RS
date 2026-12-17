@@ -7,7 +7,7 @@ use image::codecs::jpeg::JpegEncoder;
 use image::imageops::{self, FilterType};
 use image::{DynamicImage, ImageFormat, RgbaImage};
 
-/// JPEG quality for saves, as HakuView uses.
+/// JPEG quality for wallpaper copies (saves use the one in Settings), as HakuView uses.
 pub const JPEG_QUALITY: u8 = 95;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -91,7 +91,7 @@ pub const SAVE_FILTERS: &[(&str, &[&str])] = &[
 /// Writes `pixels` to `path` in the format its extension names. The file is written next to the
 /// target under another name, closed, then renamed over it: an interrupted save never leaves a
 /// half-written picture, and Windows does not refuse the rename of an open file.
-pub fn save(pixels: &RgbaImage, path: &Path) -> Result<(), String> {
+pub fn save(pixels: &RgbaImage, path: &Path, jpeg_quality: u8) -> Result<(), String> {
     let format = format_for(path).ok_or_else(|| {
         format!(
             "ImageView can't write .{} files",
@@ -106,7 +106,7 @@ pub fn save(pixels: &RgbaImage, path: &Path) -> Result<(), String> {
         .filter(|d| !d.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
     let temp = temp_path(dir, path);
-    let result = write(pixels, &temp, format).and_then(|()| {
+    let result = write(pixels, &temp, format, jpeg_quality).and_then(|()| {
         std::fs::rename(&temp, path).map_err(|e| format!("can't replace {}: {e}", path.display()))
     });
     if result.is_err() {
@@ -127,7 +127,12 @@ fn temp_path(dir: &Path, target: &Path) -> PathBuf {
     dir.join(format!(".{stem}.imageview-{}.{ext}", std::process::id()))
 }
 
-fn write(pixels: &RgbaImage, temp: &Path, format: ImageFormat) -> Result<(), String> {
+fn write(
+    pixels: &RgbaImage,
+    temp: &Path,
+    format: ImageFormat,
+    jpeg_quality: u8,
+) -> Result<(), String> {
     let fail = |e: &dyn std::fmt::Display| format!("can't write the picture: {e}");
     let file = std::fs::File::create(temp).map_err(|e| fail(&e))?;
     let mut out = BufWriter::new(file);
@@ -135,7 +140,7 @@ fn write(pixels: &RgbaImage, temp: &Path, format: ImageFormat) -> Result<(), Str
     match format {
         ImageFormat::Jpeg => {
             let rgb = flatten_on_white(pixels);
-            JpegEncoder::new_with_quality(&mut out, JPEG_QUALITY)
+            JpegEncoder::new_with_quality(&mut out, jpeg_quality)
                 .encode_image(&rgb)
                 .map_err(|e| fail(&e))?;
         }
@@ -219,7 +224,7 @@ mod tests {
         ] {
             let path = dir.join(format!("out.{ext}"));
             std::fs::write(&path, b"old").unwrap(); // replaced, not appended to
-            save(&img, &path).unwrap_or_else(|e| panic!("{ext}: {e}"));
+            save(&img, &path, JPEG_QUALITY).unwrap_or_else(|e| panic!("{ext}: {e}"));
             let back = image::open(&path).unwrap_or_else(|e| panic!("{ext}: {e}"));
             assert_eq!((back.width(), back.height()), (16, 8), "{ext}");
         }
@@ -229,8 +234,8 @@ mod tests {
             .filter(|e| e.file_name().to_string_lossy().starts_with('.'))
             .collect();
         assert!(leftovers.is_empty(), "temporary files left behind");
-        assert!(save(&img, &dir.join("x.svg")).is_err());
-        assert!(save(&RgbaImage::new(300, 10), &dir.join("big.ico")).is_err());
+        assert!(save(&img, &dir.join("x.svg"), JPEG_QUALITY).is_err());
+        assert!(save(&RgbaImage::new(300, 10), &dir.join("big.ico"), JPEG_QUALITY).is_err());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

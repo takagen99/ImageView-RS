@@ -7,6 +7,7 @@ mod folder;
 mod info;
 mod install;
 mod recycle;
+mod settings;
 mod status;
 mod wallpaper;
 mod window_state;
@@ -21,6 +22,7 @@ use rfd::{MessageButtons, MessageDialog, MessageDialogResult, MessageLevel};
 use slint::{CloseRequestResponse, ComponentHandle, Image, Rgba8Pixel, SharedPixelBuffer};
 
 use folder::Folder;
+use settings::{Background, OpenZoom, Settings};
 
 slint::include_modules!();
 
@@ -90,6 +92,7 @@ struct State {
     /// The folder's current picture, when it is still being decoded in the background: it is
     /// shown as soon as it arrives.
     waiting: Option<PathBuf>,
+    settings: Settings,
 }
 
 impl State {
@@ -166,9 +169,14 @@ fn main() {
         receiver
     });
 
-    choose_renderer();
+    let settings = Settings::load();
+    choose_renderer(settings.gpu);
     let app = AppWindow::new().expect("the window opens");
-    let state: Shared = Rc::new(RefCell::new(State::default()));
+    show_settings(&app, &settings);
+    let state: Shared = Rc::new(RefCell::new(State {
+        settings,
+        ..State::default()
+    }));
     UI_STATE.with(|cell| *cell.borrow_mut() = Rc::downgrade(&state));
 
     if let Some(target) = target {
@@ -178,6 +186,22 @@ fn main() {
         }
     }
     show_current(&app, &state);
+
+    let (weak, st) = (app.as_weak(), state.clone());
+    app.on_settings_changed(move || {
+        if let Some(app) = weak.upgrade() {
+            settings_changed(&app, &st, settings_from(&app));
+        }
+    });
+
+    let (weak, st) = (app.as_weak(), state.clone());
+    app.on_reset_settings(move || {
+        if let Some(app) = weak.upgrade() {
+            let defaults = Settings::default();
+            show_settings(&app, &defaults);
+            settings_changed(&app, &st, defaults);
+        }
+    });
 
     let (weak, st) = (app.as_weak(), state.clone());
     app.on_navigate(move |step| {
@@ -314,6 +338,7 @@ fn main() {
         let show = !app.get_showing_info();
         app.set_showing_info(show);
         if show {
+            app.set_showing_settings(false);
             refresh_info(&app, &st);
         } else {
             app.invoke_close_panels(); // gives the keyboard back to the picture
@@ -351,14 +376,35 @@ fn main() {
         .on_close_requested(move || match weak.upgrade() {
             Some(app) if !confirm_leave(&app, &st) => CloseRequestResponse::KeepWindowShown,
             Some(app) => {
-                window_state::save(app.window());
+                save_window(&app, &st);
                 CloseRequestResponse::HideWindow
             }
             None => CloseRequestResponse::HideWindow,
         });
 
     // Where the window was left last time, before it first shows.
-    window_state::restore(app.window());
+    let (remember, fullscreen) = {
+        let s = &state.borrow().settings;
+        (s.remember_window, s.start_fullscreen)
+    };
+    if remember {
+        window_state::restore(app.window());
+    }
+    if fullscreen {
+        set_fullscreen(&app, true);
+    }
+    // Once the window is on screen (its first frame drawn), the title bar and the taskbar take
+    // the exe's own icon frames.
+    #[cfg(windows)]
+    {
+        let mut done = false;
+        let _ = app.window().set_rendering_notifier(move |s, _| {
+            if !done && matches!(s, slint::RenderingState::AfterRendering) {
+                done = true;
+                slint::Timer::single_shot(std::time::Duration::ZERO, use_exe_icons);
+            }
+        });
+    }
     app.run().expect("the event loop runs");
 }
 
@@ -371,6 +417,8 @@ fn handle_key(app: &AppWindow, state: &Shared, text: &str, ctrl: bool, shift: bo
     } else if is(Key::Escape) {
         if app.get_cropping() || app.get_resizing() {
             app.invoke_close_panels();
+        } else if app.get_showing_settings() {
+            app.invoke_toggle_settings();
         } else if app.get_has_zoom_box() {
             app.invoke_clear_zoom_box();
         } else if app.get_showing_info() {
@@ -378,7 +426,7 @@ fn handle_key(app: &AppWindow, state: &Shared, text: &str, ctrl: bool, shift: bo
         } else if app.window().is_fullscreen() {
             set_fullscreen(app, false);
         } else if confirm_leave(app, state) {
-            window_state::save(app.window());
+            save_window(app, state);
             let _ = app.hide();
         }
     } else if is(Key::RightArrow) || is(Key::PageDown) || text == " " {
@@ -457,6 +505,10 @@ fn confirm_leave(app: &AppWindow, state: &Shared) -> bool {
     if state.borrow().editing.is_none() {
         return true;
     }
+    if !state.borrow().settings.confirm_leave {
+        state.borrow_mut().editing = None; // "Ask to save changes" is off: they are dropped
+        return true;
+    }
     let answer = MessageDialog::new()
         .set_level(MessageLevel::Warning)
         .set_title("ImageView")
@@ -486,8 +538,26 @@ fn step_by(app: &AppWindow, state: &Shared, step: isize) {
     if !confirm_leave(app, state) {
         return;
     }
-    if state.borrow_mut().folder.step(step).is_some() {
+    let moved = {
+        let mut s = state.borrow_mut();
+        let wrap = s.settings.wrap;
+        s.folder.step(step, wrap).is_some()
+    };
+    if moved {
+        // Moving away from the end takes "First picture" / "Last picture" off at once.
+        if matches!(app.get_notice().as_str(), "First picture" | "Last picture") {
+            app.set_notice("".into());
+        }
         show_current(app, state);
+    } else if state.borrow().folder.files.len() > 1 {
+        notify(
+            app,
+            if step > 0 {
+                "Last picture"
+            } else {
+                "First picture"
+            },
+        );
     }
 }
 
@@ -628,9 +698,20 @@ fn save(app: &AppWindow, state: &Shared) -> bool {
             return false;
         }
     }
-    if let Err(e) = edit::save(&pixels, &path) {
+    let (quality, keep_date) = {
+        let s = &state.borrow().settings;
+        (s.jpeg_quality, s.keep_date)
+    };
+    let date = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
+    if let Err(e) = edit::save(&pixels, &path, quality) {
         warn(&format!("Could not save {}:\n{e}", path.display()));
         return false;
+    }
+    if let Some(date) = date.filter(|_| keep_date) {
+        let _ = std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .and_then(|f| f.set_modified(date));
     }
     {
         let mut s = state.borrow_mut();
@@ -670,7 +751,8 @@ fn save_as(app: &AppWindow, state: &Shared) -> bool {
     if target.extension().is_none() {
         target.set_extension("jpg");
     }
-    if let Err(e) = edit::save(&pixels, &target) {
+    let quality = state.borrow().settings.jpeg_quality;
+    if let Err(e) = edit::save(&pixels, &target, quality) {
         warn(&format!("Could not save {}:\n{e}", target.display()));
         return false;
     }
@@ -734,9 +816,10 @@ fn show_current(app: &AppWindow, state: &Shared) {
                 s.shown = Some(picture.clone());
             }
             let (w, h) = (picture.pixels.width(), picture.pixels.height());
+            let had_picture = app.get_has_picture();
             app.set_picture(Image::from_rgba8(picture.pixels.clone()));
             app.set_has_picture(true);
-            app.invoke_fit_to_window();
+            app.invoke_picture_shown(had_picture);
             let dims = status::dimensions(w, h, picture.bits_per_pixel);
             app.set_status_before_zoom(status::line(&[&position, &name, &dims]).into());
             let memory = status::human_size(u64::from(w) * u64::from(h) * 4);
@@ -853,7 +936,7 @@ fn preload_neighbours(app: &AppWindow, state: &Shared) {
     let wanted: Vec<PathBuf> = {
         let s = state.borrow();
         s.folder
-            .neighbours()
+            .neighbours(usize::from(s.settings.preload), s.settings.wrap)
             .into_iter()
             .filter(|p| !s.cache.iter().any(|c| &c.path == p) && !s.pending.contains(p))
             .collect()
@@ -987,8 +1070,9 @@ fn set_fullscreen(app: &AppWindow, on: bool) {
 /// so a fast pan in full screen does not tear, and it scales the picture on the graphics card.
 /// Falls back to the software renderer where OpenGL is missing (a remote desktop, no drivers);
 /// IMAGEVIEW_RENDERER=software asks for it.
-fn choose_renderer() {
-    let wanted = std::env::var("IMAGEVIEW_RENDERER").unwrap_or_else(|_| "femtovg".into());
+fn choose_renderer(gpu_setting: bool) {
+    let wanted = std::env::var("IMAGEVIEW_RENDERER")
+        .unwrap_or_else(|_| if gpu_setting { "femtovg" } else { "software" }.into());
     let gpu = wanted != "software"
         && slint::BackendSelector::new()
             .backend_name("winit".into())
@@ -1008,6 +1092,21 @@ fn delete_current(app: &AppWindow, state: &Shared) {
     let Some(path) = state.borrow().folder.current().map(Path::to_path_buf) else {
         return;
     };
+    if state.borrow().settings.confirm_delete {
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let answer = MessageDialog::new()
+            .set_level(MessageLevel::Warning)
+            .set_title("ImageView")
+            .set_description(format!("Move {name} to the Recycle Bin?"))
+            .set_buttons(MessageButtons::YesNo)
+            .show();
+        if answer != MessageDialogResult::Yes {
+            return;
+        }
+    }
     if let Err(e) = recycle::delete(&path) {
         warn(&format!("Could not delete {}:\n{e}", path.display()));
         return;
@@ -1048,5 +1147,135 @@ fn restore_deleted(app: &AppWindow, state: &Shared) {
             show_current(app, state);
             warn(&format!("Could not bring back {}:\n{e}", path.display()));
         }
+    }
+}
+
+/// Puts the settings into the Settings panel, which the window's behaviour follows.
+fn show_settings(app: &AppWindow, s: &Settings) {
+    app.set_setting_wrap(s.wrap);
+    app.set_setting_wheel(i32::from(s.wheel_zooms));
+    app.set_setting_open_zoom(match s.open_zoom {
+        OpenZoom::FitLarge => 0,
+        OpenZoom::FitAll => 1,
+        OpenZoom::Actual => 2,
+    });
+    app.set_setting_keep_zoom(s.keep_zoom);
+    app.set_setting_background(match s.background {
+        Background::Dark => 0,
+        Background::Black => 1,
+        Background::Checker => 2,
+    });
+    app.set_setting_start_fullscreen(s.start_fullscreen);
+    app.set_setting_remember_window(s.remember_window);
+    // The offered quality nearest the one in the file.
+    let jpeg = settings::JPEG_QUALITIES
+        .iter()
+        .enumerate()
+        .min_by_key(|(_, q)| q.abs_diff(s.jpeg_quality))
+        .map_or(3, |(i, _)| i);
+    app.set_setting_jpeg(jpeg as i32);
+    app.set_setting_confirm_delete(s.confirm_delete);
+    app.set_setting_confirm_leave(s.confirm_leave);
+    app.set_setting_keep_date(s.keep_date);
+    app.set_setting_renderer(i32::from(!s.gpu));
+    app.set_setting_preload(i32::from(s.preload));
+}
+
+/// The settings as the Settings panel shows them.
+fn settings_from(app: &AppWindow) -> Settings {
+    Settings {
+        wrap: app.get_setting_wrap(),
+        wheel_zooms: app.get_setting_wheel() == 1,
+        open_zoom: match app.get_setting_open_zoom() {
+            1 => OpenZoom::FitAll,
+            2 => OpenZoom::Actual,
+            _ => OpenZoom::FitLarge,
+        },
+        keep_zoom: app.get_setting_keep_zoom(),
+        background: match app.get_setting_background() {
+            1 => Background::Black,
+            2 => Background::Checker,
+            _ => Background::Dark,
+        },
+        start_fullscreen: app.get_setting_start_fullscreen(),
+        remember_window: app.get_setting_remember_window(),
+        jpeg_quality: settings::JPEG_QUALITIES
+            .get(app.get_setting_jpeg() as usize)
+            .copied()
+            .unwrap_or(95),
+        confirm_delete: app.get_setting_confirm_delete(),
+        confirm_leave: app.get_setting_confirm_leave(),
+        keep_date: app.get_setting_keep_date(),
+        gpu: app.get_setting_renderer() == 0,
+        preload: app.get_setting_preload().clamp(0, 4) as u8,
+    }
+}
+
+/// Keeps and saves changed settings, and applies the ones Rust acts on at once.
+fn settings_changed(app: &AppWindow, state: &Shared, new: Settings) {
+    let open_zoom_changed = state.borrow().settings.open_zoom != new.open_zoom;
+    if let Err(e) = new.save() {
+        warn(&format!("Could not save the settings: {e}"));
+    }
+    state.borrow_mut().settings = new;
+    if open_zoom_changed && app.get_has_picture() {
+        app.invoke_picture_shown(false); // the picture on screen follows the new choice
+    }
+    preload_neighbours(app, state); // more pictures ahead, or going round, may want some now
+}
+
+/// Saves the window's place on closing, unless "Remember window position" is off.
+fn save_window(app: &AppWindow, state: &Shared) {
+    if state.borrow().settings.remember_window {
+        window_state::save(app.window());
+    }
+}
+
+/// Gives the window the icon frames built into imageview.exe (resource 1, assets/app.ico), each
+/// at the size Windows wants for the title bar and the taskbar at the window's DPI. The window
+/// icon Slint sets is one 256 px picture, which Windows shrinks to 16 px with a smear.
+#[cfg(windows)]
+fn use_exe_icons() {
+    use windows_sys::Win32::Foundation::{HWND, LPARAM};
+    use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows_sys::Win32::System::Threading::GetCurrentThreadId;
+    use windows_sys::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        EnumThreadWindows, ICON_BIG, ICON_SMALL, IMAGE_ICON, IsWindowVisible, LR_DEFAULTCOLOR,
+        LoadImageW, SM_CXICON, SM_CXSMICON, SM_CYICON, SM_CYSMICON, SendMessageW, WM_SETICON,
+    };
+
+    // Called for each window of the UI thread; ImageView's is the visible one.
+    unsafe extern "system" fn set_icons(hwnd: HWND, _: LPARAM) -> windows_sys::core::BOOL {
+        // SAFETY: plain Win32 calls on a window of this thread; the icons are loaded from this
+        // exe's resources and stay alive for the program's life (shared resource handles).
+        unsafe {
+            if IsWindowVisible(hwnd) == 0 {
+                return 1;
+            }
+            let module = GetModuleHandleW(std::ptr::null());
+            let dpi = GetDpiForWindow(hwnd);
+            for (which, cx, cy) in [
+                (ICON_SMALL, SM_CXSMICON, SM_CYSMICON),
+                (ICON_BIG, SM_CXICON, SM_CYICON),
+            ] {
+                let icon = LoadImageW(
+                    module,
+                    1 as windows_sys::core::PCWSTR, // MAKEINTRESOURCE(1)
+                    IMAGE_ICON,
+                    GetSystemMetricsForDpi(cx, dpi),
+                    GetSystemMetricsForDpi(cy, dpi),
+                    LR_DEFAULTCOLOR,
+                );
+                if !icon.is_null() {
+                    SendMessageW(hwnd, WM_SETICON, which as usize, icon as isize);
+                }
+            }
+        }
+        1
+    }
+    // SAFETY: enumerates this thread's windows with a callback that only sets their icons.
+    unsafe {
+        EnumThreadWindows(GetCurrentThreadId(), Some(set_icons), 0);
     }
 }
